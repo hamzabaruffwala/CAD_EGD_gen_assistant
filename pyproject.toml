@@ -1,0 +1,60 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cad-egd-gen-assistant"
+version = "0.0.1"
+description = "CAD assistance tool for drawing generation in engineering design: drawing sets, model data and drawing review. Solid Edge first."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Hamza Baruffwala" }]
+keywords = ["cad", "solid-edge", "solidworks", "engineering-drawings", "technical-drawing", "bom", "mcp", "automation"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Manufacturing",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering",
+  "Topic :: Multimedia :: Graphics :: 3D Modeling",
+]
+dependencies = ["PyYAML>=6"]
+
+[project.optional-dependencies]
+solidedge = ["pywin32>=306; sys_platform == 'win32'"]
+dev = ["pytest>=8", "ruff>=0.6", "build>=1", "twine>=5"]
+
+[project.scripts]
+cad-egd = "cad_egd.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant"
+Documentation = "https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant/tree/main/docs"
+Issues = "https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant/issues"
+Discussions = "https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant/discussions"
+Changelog = "https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant/blob/main/CHANGELOG.md"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cad_egd"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [".github"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

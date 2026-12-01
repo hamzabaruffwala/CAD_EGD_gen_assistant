@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant/discussions/categories/q-a
+    about: Questions about using the tool, CAD setup or "is this possible?" belong in Discussions.
+  - name: Propose a larger idea
+    url: https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant/discussions/categories/ideas
+    about: Talk through bigger features in Discussions before opening an issue or pull request.
+  - name: Report a security vulnerability
+    url: https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant/security/advisories/new
+    about: Please report security problems privately, never in a public issue.

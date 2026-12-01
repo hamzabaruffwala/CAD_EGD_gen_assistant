@@ -1,0 +1,14 @@
+# 1.2 m x 0.6 m frame: two side rails (one is an opposite-hand copy), three cross members, a deck plate,
+# four casters, and a floor slab drawn only as reference.
+occurrences:
+  - { file: Side rail.par,     bbox: [[0, 0, 0.10],     [1.2, 0.03, 0.13]] }
+  - { file: Side rail_mir.par, bbox: [[0, 0.57, 0.10],  [1.2, 0.60, 0.13]] }
+  - { file: Cross member.par,  bbox: [[0, 0.03, 0.10],  [0.03, 0.57, 0.13]] }
+  - { file: Cross member.par,  bbox: [[0.585, 0.03, 0.10], [0.615, 0.57, 0.13]] }
+  - { file: Cross member.par,  bbox: [[1.17, 0.03, 0.10], [1.2, 0.57, 0.13]] }
+  - { file: Deck plate.par,    bbox: [[0, 0, 0.13],     [1.2, 0.60, 0.132]] }
+  - { file: Caster.par,        bbox: [[0.0, 0.0, 0.0],  [0.08, 0.08, 0.10]] }
+  - { file: Caster.par,        bbox: [[1.12, 0.0, 0.0], [1.2, 0.08, 0.10]] }
+  - { file: Caster.par,        bbox: [[0.0, 0.52, 0.0], [0.08, 0.60, 0.10]] }
+  - { file: Caster.par,        bbox: [[1.12, 0.52, 0.0], [1.2, 0.60, 0.10]] }
+  - { file: Floor.par, reference_only: true, bbox: [[-0.2, -0.2, -0.01], [1.4, 0.8, 0.0]] }

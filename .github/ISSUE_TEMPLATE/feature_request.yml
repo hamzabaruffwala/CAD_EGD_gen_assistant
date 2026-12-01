@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest a focused improvement. Larger ideas start in Discussions.
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should the tool do? Include example commands or project-file snippets if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Project file / config
+        - Model data (BOM, properties)
+        - Drawing generation
+        - Review and checking
+        - Part creation
+        - AI integration (MCP, skill, bridge)
+        - CAD adapter (Solid Edge / SolidWorks)
+        - Documentation
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to work on this myself.

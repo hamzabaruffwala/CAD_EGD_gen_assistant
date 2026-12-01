@@ -1,0 +1,48 @@
+name: CAD test report
+description: Report the result of running a milestone's checks on real CAD, whether it passed or failed.
+labels: ["cad-test"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Real-CAD testing is the most useful contribution right now. Passing results matter as much as failures:
+        they tell us which versions work.
+  - type: input
+    id: milestone
+    attributes:
+      label: Milestone or command tested
+      placeholder: "M1: cad-egd props on 12 part files"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Worked as documented
+        - Partly worked
+        - Failed
+    validations:
+      required: true
+  - type: input
+    id: cad-version
+    attributes:
+      label: CAD program and exact version
+      placeholder: Solid Edge 2024 (224.00.xx.xxx)
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Windows, Python and package versions
+      placeholder: Windows 11 23H2, Python 3.12.4, cad-egd-gen-assistant 0.0.1
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What you ran and what happened
+      description: Commands, output and any COM error text. Describe the models in general terms only.
+      render: text
+    validations:
+      required: true

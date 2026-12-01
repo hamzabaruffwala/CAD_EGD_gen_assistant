@@ -1,0 +1,32 @@
+# Sample project: a simple welded cart frame, modelled with the "fake" adapter so it runs anywhere.
+# Switch `cad:` to solidedge and point `models:` at real part files to use it with Solid Edge.
+project: Sample cart frame
+cad: fake
+models: ./models
+standards: { projection: first-angle, units: mm }
+output: { profile: report-a4 }
+
+parts:
+  - file: Side rail.par
+    title: Side rail
+    material_text: 6061 Aluminium SHS 30 x 30
+    notes: [Welded to the cross members]
+  - file: Cross member.par
+    title: Cross member
+    material_text: 6061 Aluminium SHS 30 x 30
+  - file: Deck plate.par
+    title: Deck plate
+    material_text: 6061 Aluminium sheet 2 mm
+  - file: Caster.par
+    title: Swivel caster 100 mm
+    material_text: Steel (COTS)
+    cots: true
+
+fasteners:
+  - { sheet: F-001, name: M8 x 25 hex bolt, material: A2-70 stainless steel, qty: 16 }
+  - { sheet: F-001, name: M8 nyloc nut, material: A2 stainless steel, qty: 16 }
+
+drawings:
+  - { num: F-000, title: Cart frame assembly, type: assembly, source: Cart frame.asm }
+  - { num: F-001, title: Cart frame exploded view and BOM, type: exploded, source: Cart frame.asm }
+  - { num: F-010, title: Frame members, type: parts, source: "Side rail.par;Cross member.par" }

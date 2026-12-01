@@ -1,0 +1,98 @@
+# CAD EGD Gen Assistant
+
+[![CI](https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+**A CAD assistance tool for drawing generation in engineering design: data-driven drawing sets, model data
+tools and drawing review, built to be driven by people *and* by AI assistants.** Solid Edge first, SolidWorks
+next.
+
+> Status: **pre-alpha (M0)**. The core model, project file, BOM rules, a fake CAD adapter, the `cad-egd`
+> command and Solid Edge part-property reading/writing are in place. Drawing generation, review tools, the
+> MCP connector and part creation follow in the milestones below. Expect breaking changes.
+
+The methods and API workarounds here were proven by generating, and repeatedly revising, a full drawing set
+(24 sheets: assemblies, exploded views with BOMs, sections and part drawings) by driving Solid Edge from
+scripts. The lessons from that work — API calls that silently fail, BOM rules, text sizes that stay legible
+when an A3 sheet is shrunk onto an A4 page — are being turned into reusable, tested code.
+
+## What it does (and will do)
+
+| Area | Today (M0) | Planned |
+|---|---|---|
+| Project file | One `cad-egd.yaml`: parts, materials, fasteners, drawing list, standards and output profile, with validation | per-project property mapping, colours |
+| Model data | Read assemblies (fake adapter), build BOMs (opposite-hand parts merged, reference parts excluded, fastener rows added), write part names/materials with a dry run first | Solid Edge assembly reading (M1) |
+| Drawings | – | Assembly, exploded, section and part sheets; auto scale; BOM tables; balloons; PDF/SVG export; dated review sets; *hand-edit mode* that keeps your own edits (M2) |
+| Review | – | Rendered checks for clipped BOM text, overlaps, missing dimensions; drawing-vs-document comparison (M3) |
+| AI integration | – | MCP server, Claude skill, and an optional cloud-to-PC job bridge (M4) |
+| Part creation | – | Model COTS parts from datasheets/drawings at an *interface-accurate* level, every dimension tagged read / derived / assumed (M5, experimental) |
+| SolidWorks | – | Adapter behind the same interface (M6) |
+
+See [docs/roadmap.md](docs/roadmap.md) for the milestones and [docs/architecture.md](docs/architecture.md) for
+how the pieces fit.
+
+## Install
+
+```bash
+pip install "git+https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant"                 # core + fake adapter
+pip install "cad-egd-gen-assistant[solidedge] @ git+https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant"   # + Solid Edge (Windows)
+```
+
+Python 3.10+. The Solid Edge adapter needs Windows, a licensed Solid Edge (developed against 2024) and pywin32.
+
+## Try it without CAD
+
+The repo ships a small synthetic cart frame modelled with the `fake` adapter, so everything below runs on any
+machine:
+
+```console
+$ cad-egd check examples/sample-project/cad-egd.yaml
+Sample cart frame: 4 parts, 3 drawings (0 hand-edited), 2 fastener rows, cad=fake, profile=report-a4
+
+$ cad-egd bom examples/sample-project/cad-egd.yaml F-001
+Item  Part name             Material                    Qty
+   1  Side rail             6061 Aluminium SHS 30 x 30  2
+   2  Cross member          6061 Aluminium SHS 30 x 30  3
+   3  Deck plate            6061 Aluminium sheet 2 mm   1
+   4  Swivel caster 100 mm  Steel (COTS)                4
+   5  M8 x 25 hex bolt      A2-70 stainless steel       16
+   6  M8 nyloc nut          A2 stainless steel          16
+
+$ cad-egd props examples/sample-project/cad-egd.yaml          # dry run: shows what would change
+$ cad-egd props examples/sample-project/cad-egd.yaml --apply  # writes it
+$ cad-egd inspect examples/sample-project/cad-egd.yaml "Cart frame.asm"
+```
+
+The side rail appears once with quantity 2 because its opposite-hand copy (`Side rail_mir.par`) is merged into
+it, and the floor slab is left out because it is a reference part.
+
+## Using it with Solid Edge
+
+Set `cad: solidedge` and point `models:` at the folder holding your `.par`/`.asm` files. `cad-egd props` then
+writes each part's title and material text through Solid Edge's file-properties component (Solid Edge itself
+does not need to be running), and your drawing templates' parts lists pick them up. Always run without
+`--apply` first and read the list of changes.
+
+## Safety principles
+
+* **Dry run first.** Commands that change CAD files show the change list and only write with `--apply`.
+* **Your edits win.** Drawings marked `build: hand` are never regenerated; only agreed adjustments (such as
+  text size) are applied to them.
+* **Nothing is invented.** Generated part geometry records where every dimension came from.
+
+## Community
+
+* **Questions and ideas:** [Discussions](https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant/discussions)
+* **Bugs, feature requests and CAD test reports:** [Issues](https://github.com/hamzabaruffwala/CAD_EGD_gen_assistant/issues/new/choose)
+* **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md). Testers with Solid Edge versions other than 2024, and
+  anyone with SolidWorks, are especially welcome.
+* **Security issues:** report privately, see [SECURITY.md](SECURITY.md).
+* Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+The Solid Edge API notes in [docs/solid-edge-pitfalls.md](docs/solid-edge-pitfalls.md) are useful even if you
+never use this tool.
+
+## Licence
+
+[MIT](LICENSE). Solid Edge and SolidWorks are trademarks of their owners; this project is not affiliated with
+or endorsed by Siemens or Dassault Systèmes.
