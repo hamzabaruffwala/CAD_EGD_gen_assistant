@@ -19,4 +19,8 @@ def get_adapter(project: Project) -> CadAdapter:
         from .solidedge import SolidEdgeAdapter
 
         return SolidEdgeAdapter()
-    raise CadError(f"unknown cad '{project.cad}' (supported: fake, solidedge; solidworks is planned)")
+    if project.cad == "freecad":
+        from .freecad import FreeCADAdapter
+
+        return FreeCADAdapter(project.models)
+    raise CadError(f"unknown cad '{project.cad}' (supported: fake, solidedge, freecad; solidworks is planned)")

@@ -50,6 +50,7 @@ exclude = [".github"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = ["freecad: needs FreeCAD 1.x (skipped when it is not installed; run with `pytest -m freecad`)"]
 
 [tool.ruff]
 line-length = 130

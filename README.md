@@ -7,9 +7,11 @@
 tools and drawing review, built to be driven by people *and* by AI assistants.** Solid Edge first, SolidWorks
 next.
 
-> Status: **pre-alpha (M0)**. The core model, project file, BOM rules, a fake CAD adapter, the `cad-egd`
-> command and Solid Edge part-property reading/writing are in place. Drawing generation, review tools, the
-> MCP connector and part creation follow in the milestones below. Expect breaking changes.
+> Status: **pre-alpha (M0 + print parts)**. The core model, project file, BOM rules, a fake CAD adapter, the
+> `cad-egd` command and Solid Edge part-property reading/writing are in place. **Print parts** are also in
+> place: a part spec with provenance becomes a FreeCAD solid (STEP/STL/FCStd), a dimensioned drawing
+> (SVG/PDF), and a check of the solid against the spec. Assembly drawing sets, review tools and the MCP
+> connector follow in the milestones below. Expect breaking changes.
 
 The methods and API workarounds here were proven by generating, and repeatedly revising, a full drawing set
 (24 sheets: assemblies, exploded views with BOMs, sections and part drawings) by driving Solid Edge from
@@ -25,7 +27,7 @@ when an A3 sheet is shrunk onto an A4 page — are being turned into reusable, t
 | Drawings | – | Assembly, exploded, section and part sheets; auto scale; BOM tables; balloons; PDF/SVG export; dated review sets; *hand-edit mode* that keeps your own edits (M2) |
 | Review | – | Rendered checks for clipped BOM text, overlaps, missing dimensions; drawing-vs-document comparison (M3) |
 | AI integration | – | MCP server, Claude skill, and an optional cloud-to-PC job bridge (M4) |
-| Part creation | – | Model COTS parts from datasheets/drawings at an *interface-accurate* level, every dimension tagged read / derived / assumed (M5, experimental) |
+| Part creation | **Print parts (FreeCAD):** part spec with every dimension tagged read / derived / assumed → STEP + STL + FCStd, single-part drawing (SVG + PDF) with assumed values flagged, re-measure check | COTS parts from datasheets (M5); Solid Edge `.par`/`.dft` for engineering-grade parts |
 | SolidWorks | – | Adapter behind the same interface (M6) |
 
 See [docs/roadmap.md](docs/roadmap.md) for the milestones and [docs/architecture.md](docs/architecture.md) for
@@ -73,12 +75,37 @@ writes each part's title and material text through Solid Edge's file-properties 
 does not need to be running), and your drawing templates' parts lists pick them up. Always run without
 `--apply` first and read the list of changes.
 
+## Print parts with FreeCAD
+
+Describe a part in a [part spec](docs/part-spec.md): a plate or cylinder with holes, pockets and bosses. Every
+number names its source. FreeCAD 1.x then does the modelling with no window, under its own Python (set
+`CAD_EGD_FREECAD_PYTHON` if it is not found automatically):
+
+```console
+$ cad-egd part build   examples/print-parts/reader-adapter-plate.yaml --out out/plate
+Reader adapter plate: 90.00 x 124.00 x 6.00 mm, volume 38.02 cm3, 1 solid, valid=True (FreeCAD 1.1.3)
+  ...
+  4 assumed dim(s) to confirm: mech_dx, mech_dy, plate_w, plate_h
+$ cad-egd part drawing examples/print-parts/reader-adapter-plate.yaml --out out/plate   # SVG + PDF sheet
+$ cad-egd part check   examples/print-parts/reader-adapter-plate.yaml out/plate/reader-adapter-plate.step
+```
+
+The drawing has the following:
+- a front view, a plan, an end view and an isometric view (first-angle, hidden lines dashed);
+- overall and pattern dimensions, and a lettered feature table;
+- a title block marked **AI DRAFT - NOT APPROVED**;
+- a **CONFIRM BEFORE PRINTING** list of every assumed value (values that depend on one carry a `*`).
+
+`part drawing` also accepts a bare STEP file. Its holes are then measured from the solid, with no
+provenance.
+
 ## Safety principles
 
 * **Dry run first.** Commands that change CAD files show the change list and only write with `--apply`.
 * **Your edits win.** Drawings marked `build: hand` are never regenerated; only agreed adjustments (such as
   text size) are applied to them.
-* **Nothing is invented.** Generated part geometry records where every dimension came from.
+* **Nothing is invented.** Generated part geometry records where every dimension came from; guesses are
+  flagged on the drawing until someone confirms them.
 
 ## Community
 

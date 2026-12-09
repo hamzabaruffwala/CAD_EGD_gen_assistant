@@ -12,3 +12,20 @@ def sample(tmp_path: Path) -> Path:
     dst = tmp_path / "sample-project"
     shutil.copytree(SAMPLE, dst)
     return dst / "cad-egd.yaml"
+
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+PLATE = EXAMPLES / "print-parts" / "reader-adapter-plate.yaml"
+SPACER = EXAMPLES / "print-parts" / "round-spacer.yaml"
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip FreeCAD tests on machines (and CI) without FreeCAD."""
+    from cad_egd.adapters.freecad.runtime import find_python
+
+    if find_python() is not None:
+        return
+    skip = pytest.mark.skip(reason="FreeCAD not installed (set CAD_EGD_FREECAD_PYTHON)")
+    for item in items:
+        if "freecad" in item.keywords:
+            item.add_marker(skip)

@@ -11,13 +11,17 @@
      core/  CAD-neutral model:  Assembly, Occurrence, BBox, PartProps, BOM rules
      drawing/ (M2)  layout, scale choice, dimension rules, parts lists, hand-edit preservation
      review/  (M3)  rendered-sheet checks, drawing-vs-report comparison
-     partgen/ (M5)  datasheet -> dimension table (with provenance) -> feature plan -> model
+     core/partspec  part spec: base + features, every dim read / derived / assumed (print parts)
+     partgen/       spec -> solid (freecad_build: STEP + STL + FCStd; check = re-measure vs spec)
+     drawing/       techdraw_part: single-part sheet (views, dims, feature table, CONFIRM, title block)
+                    sheet: plain SVG + PDF writer (no dependencies)
                                   |
                        CadAdapter interface (core/adapter.py)
             ______________________|______________________
-           |                      |                      |
-     adapters/fake          adapters/solidedge     adapters/solidworks (M6)
-     YAML files, tests/CI   COM via pywin32        COM via pywin32
+           |                      |                      |                        |
+     adapters/fake          adapters/solidedge     adapters/freecad           adapters/solidworks (M6)
+     YAML files, tests/CI   COM via pywin32        subprocess under FreeCAD's COM via pywin32
+                                                   own Python (worker.py)
                                   |
                       bridge/ (M4, optional): file-queue agent so a cloud AI session
                       can run jobs on the PC that has the CAD licence
@@ -55,6 +59,37 @@
 4. Rows keep first-seen order; names and materials come from the project's parts table, falling back to the
    file name.
 5. Fastener rows for that sheet are appended.
+
+## FreeCAD worker (adapters/freecad)
+
+FreeCAD 1.x bundles its own Python (3.11), and the package may run on any Python, so FreeCAD never gets
+imported into the package. `runtime.run(op, request)` writes a JSON request and runs
+`<FreeCAD>/bin/python.exe -I worker.py <op> request.json reply.json`, then reads the reply. `worker.py` uses
+the standard library and FreeCAD only. Its ops:
+
+- `build`: plan → solid → STEP, STL and FCStd, plus a measurement;
+- `measure`: bounding box, volume, and the cylindrical and conical faces;
+- `project`: TechDraw `projectEx` hidden-line views, as polylines;
+- `read_shapes`, `read_props`, `write_props`.
+
+The interpreter comes from `CAD_EGD_FREECAD_PYTHON`, or else from the newest `Program Files\FreeCAD*`.
+Tests that need FreeCAD carry the `freecad` marker and are skipped when it is missing, so CI stays green.
+
+## Print-part pipeline
+
+```
+part spec (YAML/JSON) --parse_spec--> PartSpec (dims with provenance, resolved params, warnings)
+      |                                  |
+      | plan() (numbers only)            | assumptions(), expected_bbox(), expected_holes()
+      v                                  v
+FreeCAD worker build ------> STEP --> worker measure --> compare() --> CheckResult (part check)
+                              |
+                              +-----> worker project --> make_sheet() --> Canvas --> SVG + PDF
+```
+
+The drawing is laid out in Python from the projected polylines and the spec, so its content (dimensions,
+feature table, CONFIRM list, title block) is tested without FreeCAD. The sheet size is A3, or A2 when the
+`report-a4` text heights leave no room for 1:1.
 
 ## Output profiles
 

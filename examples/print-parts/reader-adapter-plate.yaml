@@ -1,0 +1,90 @@
+# A card-reader adapter plate that fills a coin-mechanism opening on an arcade cabinet.
+# Modelled on a real print job: the reader's numbers come from its installation guide (read), the cabinet's
+# bolt pattern was only estimated from a listing photo (assumed), and the rest are design rules (derived).
+#
+#   cad-egd part build   examples/print-parts/reader-adapter-plate.yaml --out out/plate
+#   cad-egd part drawing examples/print-parts/reader-adapter-plate.yaml --out out/plate
+#   cad-egd part check   examples/print-parts/reader-adapter-plate.yaml out/plate/reader-adapter-plate.step
+schema: cad-egd/partspec@1
+name: Reader adapter plate
+part_number: reader-adapter-plate
+material: PETG
+process: FDM
+units: mm
+description: >
+  Flat plate that covers a coin-mech opening and carries a card reader on its front. The reader is screwed on
+  from behind with countersunk M4 screws; the cabinet bolts thread into blind pilot holes from inside.
+
+dims:
+  # --- measure on the machine (estimated from a photo; CONFIRM before printing)
+  mech_dx:   {value: 49,  prov: assumed, source: "coin-mech bolt pattern, scaled off the listing photo"}
+  mech_dy:   {value: 97,  prov: assumed, source: "coin-mech bolt pattern, scaled off the listing photo"}
+  plate_w:   {value: 90,  prov: assumed, source: "covers the est. 64 x 124 faceplate; reader is 84.7 wide"}
+  plate_h:   {value: 124, prov: assumed, source: "est. faceplate height from the listing photo"}
+  # --- fixed by the reader (installation guide)
+  reader_dx: {value: 67,  prov: read, source: "reader installation guide rev 1.3 p.6: M4 insert pattern"}
+  reader_dy: {value: 74,  prov: read, source: "reader installation guide rev 1.3 p.6: M4 insert pattern"}
+  win_w:     {value: 55.66, prov: read, source: "reader installation guide p.6: rear-plate window width"}
+  win_h0:    {value: 79.3, prov: read, source: "reader installation guide p.6: window height (scaled off drawing)"}
+  win_dy:    {value: 2.2, prov: read, source: "reader installation guide p.6: window offset above centre"}
+  # --- design rules and print tolerances (PETG, 0.4 nozzle)
+  t:         {value: 6,   prov: derived, source: "M4 x 10 csk screw reaching 4.3 mm into a 5 mm insert"}
+  corner_r:  {value: 4,   prov: derived, source: "house style"}
+  chamfer:   {value: 0.6, prov: derived, source: "hides first-layer elephant's foot"}
+  hole_d:    {value: 4.8, prov: derived, source: "M4 clearance 4.5 + print shrink + pattern float"}
+  csk_d:     {value: 9.2, prov: derived, source: "ISO 10642 M4 head max 8.96 + clearance"}
+  csk_recess: {value: 0.3, prov: derived, source: "head sits below the back face, never proud"}
+  pilot_d:   {value: 3.4, prov: derived, source: "M4 thread-forming pilot in PETG (~0.85 x nominal)"}
+  pilot_depth: {value: 5, prov: derived, source: "leaves 1 mm front skin on a 6 mm plate"}
+  pilot_lead: {value: 0.5, prov: derived, source: "45 deg lead-in starts the thread"}
+  win_r:     {value: 3,   prov: derived, source: "house style"}
+  win_h:     {expr: "win_h0 + 2 * win_dy", prov: derived, source: "window mirrored top/bottom so the plate fits either way up"}
+
+base: {type: plate, width: plate_w, depth: plate_h, thickness: t, corner_radius: corner_r, bottom_chamfer: chamfer}
+
+features:
+  - id: cable-window
+    type: pocket
+    width: win_w
+    length: win_h
+    corner_radius: win_r
+    depth: thru
+  - id: reader-screws
+    type: hole
+    diameter: hole_d
+    depth: thru
+    from: top
+    pattern: {type: rect, dx: reader_dx, dy: reader_dy}
+    countersink: {diameter: csk_d, angle: 90, recess: csk_recess}
+    thread: M4 x 10 csk screw
+  - id: cabinet-bolts
+    type: hole
+    diameter: pilot_d
+    depth: pilot_depth
+    from: top
+    lead_in: pilot_lead
+    pattern: {type: rect, dx: mech_dx, dy: mech_dy}
+    thread: M4 thread-forming
+
+notes:
+  - Tolerances are built into the model; turn slicer hole/XY compensation off and print at 100 %.
+
+print:
+  orientation: front face down (z = 0 on the bed); countersinks and pilots open upward, no supports
+  supports: none
+  layer_height: 0.2
+  walls: 6
+  infill: 40% gyroid
+  creality:
+    slot: 3
+    process: {wall_loops: "6", sparse_infill_density: "40%", sparse_infill_pattern: gyroid, brim_type: no_brim}
+
+review:
+  confidence: medium
+  library_search:
+    - {site: Creality Cloud, query: "nayax; coin mech plate", result: "Vendo GVCC mount - fits a vending bay, not a coin-mech hole"}
+    - {site: MakerWorld, query: "coin mech adapter", result: "US coin-door parts only"}
+    - {site: Printables, query: "-", result: "behind a bot check; not searched"}
+  open_questions:
+    - Measure the coin-mech bolt pattern (est. 49 x 97) and the faceplate size (est. 64 x 124).
+    - Confirm the bolt size (assumed M4) and the panel thickness.

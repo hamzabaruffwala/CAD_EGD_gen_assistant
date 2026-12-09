@@ -9,6 +9,16 @@ Each milestone ends with a tagged release and a test checklist that a tester run
 - [x] `cad-egd check | props | bom | inspect`
 - [x] Solid Edge part properties through the file-properties component (to be confirmed on real files in M1)
 
+## P: print parts (FreeCAD, alongside the M-milestones)
+- [x] P1: part spec with provenance (`docs/part-spec.md`); FreeCAD adapter (STEP/FCStd reading, FCStd
+  properties); spec → STEP + STL + FCStd; single-part drawing (SVG + PDF) with a CONFIRM list;
+  `cad-egd part build | drawing | check`
+- P2: AI-modelling playbook, Creality Print project writer, Claude Code skill and `report.json` for
+  unattended drafts
+- P3 (later): Solid Edge path for engineering-grade parts: STEP → `.par`, part drawing `.dft` from the user's
+  template, PDF export
+- More features as jobs need them: slots, text emboss/engrave, fillets, shells, sketch-based profiles
+
 ## M1: Solid Edge model data
 - Read assemblies: occurrences, file paths, range boxes, include-in-BOM / reference flags, sub-assemblies
 - Set occurrence quantities for opposite-hand parts (the route that sticks in parts lists)

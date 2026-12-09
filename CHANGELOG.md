@@ -7,6 +7,17 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Print parts (FreeCAD):** part spec `cad-egd/partspec@1` (plate/cylinder base; holes with
+  countersink/counterbore/lead-in, pockets, bosses; rect/circle/linear patterns). Every number is tagged
+  read / derived / assumed with a source; expressions are allowed and checked on load (`core/partspec.py`,
+  `docs/part-spec.md`).
+- FreeCAD adapter: STEP/FCStd reading and FCStd part properties, run under FreeCAD's own Python
+  (`adapters/freecad`, `CAD_EGD_FREECAD_PYTHON`).
+- `cad-egd part build | drawing | check`: spec → STEP + STL + FCStd; a single-part drawing sheet in SVG + PDF,
+  using TechDraw hidden-line views, `report-a4` text sizes, a feature table and a CONFIRM list of assumed
+  values; and a re-measure of a solid against its spec.
+- Dependency-free SVG/PDF sheet writer (`drawing/sheet.py`).
+- `freecad` pytest marker; FreeCAD tests are skipped when FreeCAD is not installed.
 - CAD-neutral core model (`Vec3`, `BBox`, `Occurrence`, `Assembly`, `PartProps`) in SI units.
 - BOM rules: opposite-hand (`_mir`) parts merged, reference parts excluded, fastener rows appended.
 - `cad-egd.yaml` project file with validation and output profiles (`plain`, `report-a4`).

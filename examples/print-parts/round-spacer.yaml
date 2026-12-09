@@ -1,0 +1,39 @@
+# A round spacer flange: exercises the cylinder base, a circular bolt pattern counterbored from the bottom,
+# a centre boss and a top chamfer. Numbers are illustrative.
+schema: cad-egd/partspec@1
+name: Round spacer flange
+part_number: round-spacer
+material: PLA
+process: FDM
+dims:
+  od:        {value: 60, prov: read,    source: "customer sketch: outside diameter 60"}
+  h:         {value: 8,  prov: read,    source: "customer sketch: thickness 8"}
+  pcd:       {value: 44, prov: read,    source: "customer sketch: 4 x M4 on PCD 44"}
+  bolt_d:    {value: 4.5, prov: derived, source: "M4 clearance (ISO 273 medium) for FDM"}
+  cb_d:      {value: 8.5, prov: derived, source: "M4 socket head 7 mm + clearance"}
+  cb_depth:  {value: 4.2, prov: derived, source: "M4 head height 4 + 0.2"}
+  bore:      {value: 12, prov: assumed, source: "shaft size not given; 12 mm is the usual size for this kind of part"}
+  boss_d:    {value: 22, prov: derived, source: "bore + 5 mm wall"}
+  boss_h:    {value: 6,  prov: assumed, source: "guess: enough engagement on the shaft"}
+  chamfer:   {value: 0.8, prov: derived, source: "house style top edge"}
+base: {type: cylinder, diameter: od, height: h, top_chamfer: chamfer}
+features:
+  - id: bolts
+    type: hole
+    diameter: bolt_d
+    depth: thru
+    from: bottom
+    pattern: {type: circle, diameter: pcd, count: 4, start_angle: 45}
+    counterbore: {diameter: cb_d, depth: cb_depth}
+    thread: M4 socket head cap screw
+  - id: hub
+    type: boss
+    diameter: boss_d
+    height: boss_h
+  - id: shaft-bore
+    type: hole
+    diameter: bore
+    depth: thru
+print:
+  orientation: flange face down, boss up
+  supports: none
