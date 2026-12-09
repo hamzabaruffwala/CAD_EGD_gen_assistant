@@ -18,6 +18,18 @@ All notable changes to this project are recorded here. The format follows
   values; and a re-measure of a solid against its spec.
 - Dependency-free SVG/PDF sheet writer (`drawing/sheet.py`).
 - `freecad` pytest marker; FreeCAD tests are skipped when FreeCAD is not installed.
+- **AI drafts:** `cad-egd part draft` (build → drawing → check → Creality project → `report.json`),
+  `cad-egd part handoff` (a `needs_human` report when nothing should be modelled) and
+  `cad-egd part validate-report`. The `cad-egd/report@1` contract is in `docs/report-json.md`; confidence is
+  capped by assumptions, warnings and check results.
+- **Creality Print 7.3 projects** without the GUI: `printprep/creality3mf.py` and
+  `cad-egd print project | slots`. Objects have parts on separate extruders, process overrides go on top of a
+  packaged SPARKX i7 template, and the writer checks material/slot, bed fit and prime-tower clearance.
+  Includes a dependency-free STL reader.
+- `docs/ai-modelling-playbook.md`: library search, provenance, fit coupons, FDM design rules, orientation,
+  multi-colour, and Creality project facts learned on real print jobs.
+- Claude Code skill `.claude/skills/draft-print-part` and a repo `CLAUDE.md`, defining the headless
+  `claude -p` workflow the Solv3D app will start.
 - CAD-neutral core model (`Vec3`, `BBox`, `Occurrence`, `Assembly`, `PartProps`) in SI units.
 - BOM rules: opposite-hand (`_mir`) parts merged, reference parts excluded, fastener rows appended.
 - `cad-egd.yaml` project file with validation and output profiles (`plain`, `report-a4`).

@@ -13,8 +13,8 @@ Each milestone ends with a tagged release and a test checklist that a tester run
 - [x] P1: part spec with provenance (`docs/part-spec.md`); FreeCAD adapter (STEP/FCStd reading, FCStd
   properties); spec → STEP + STL + FCStd; single-part drawing (SVG + PDF) with a CONFIRM list;
   `cad-egd part build | drawing | check`
-- P2: AI-modelling playbook, Creality Print project writer, Claude Code skill and `report.json` for
-  unattended drafts
+- [x] P2: AI-modelling playbook, Creality Print project writer (`cad-egd print project`), Claude Code skill,
+  `CLAUDE.md`, `cad-egd part draft | handoff | validate-report` and the `report.json` contract for unattended drafts
 - P3 (later): Solid Edge path for engineering-grade parts: STEP → `.par`, part drawing `.dft` from the user's
   template, PDF export
 - More features as jobs need them: slots, text emboss/engrave, fillets, shells, sketch-based profiles

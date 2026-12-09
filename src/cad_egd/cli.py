@@ -8,6 +8,11 @@
     cad-egd part build   SPEC --out DIR          part spec -> STEP + STL + FCStd (FreeCAD)
     cad-egd part drawing SPEC|STEP --out DIR     single-part drawing sheet -> SVG + PDF
     cad-egd part check   SPEC STEP               re-measure a solid against its spec
+    cad-egd part draft   SPEC --out DIR          all of the above + Creality project + report.json (AI drafts)
+    cad-egd part handoff --out DIR --reason ...  report.json for a run that leaves the part to a person
+    cad-egd part validate-report report.json     check a report against the cad-egd/report@1 contract
+    cad-egd print project OUT.3mf A.stl@1+B.stl@4 C.stl [--set key=value]   Creality Print project
+    cad-egd print slots                          the template's filament slots
 
 ``props`` is a dry run unless ``--apply`` is given, so nothing in your CAD files changes by accident.
 """
@@ -147,6 +152,79 @@ def cmd_part_check(args: argparse.Namespace) -> int:
     return 0 if res.passed else 3
 
 
+def cmd_part_draft(args: argparse.Namespace) -> int:
+    from .partgen.draft import run_draft
+
+    report, path = run_draft(args.spec, args.out, python=args.freecad, profile=args.profile, creality=not args.no_3mf)
+    print(f"{report['status']}: {path}")
+    print(f"confidence {report['confidence']['level']}; {len(report['assumptions'])} assumption(s); "
+          f"{len(report['open_questions'])} open question(s)")
+    for e in report["errors"]:
+        print(f"error: {e}", file=sys.stderr)
+    return {"draft_ready": 0, "check_failed": 3}.get(report["status"], 1)
+
+
+def cmd_part_handoff(args: argparse.Namespace) -> int:
+    from .report import handoff_report, write_report
+
+    lib = []
+    for item in args.library or []:
+        bits = [b.strip() for b in item.split("|")]
+        lib.append(dict(zip(("site", "query", "result", "url"), bits, strict=False)))
+    Path(args.out).mkdir(parents=True, exist_ok=True)
+    path = write_report(args.out, handoff_report(args.out, args.reason, args.question, lib, job=args.job or ""))
+    print(f"needs_human: {path}")
+    return 0
+
+
+def cmd_validate_report(args: argparse.Namespace) -> int:
+    from .report import validate_report
+
+    p = Path(args.report)
+    problems = validate_report(json.loads(p.read_text(encoding="utf-8")), base=p.parent)
+    for pr in problems:
+        print(f"invalid: {pr}")
+    print("valid" if not problems else f"{len(problems)} problem(s)")
+    return 0 if not problems else 1
+
+
+def _object_arg(text: str):
+    from .printprep import creality3mf as c3
+    from .printprep.stl import read_stl
+
+    name, _, rest = text.rpartition("=") if "=" in text and not text.startswith("=") else ("", "", text)
+    parts = []
+    for item in rest.split("+"):
+        path, _, slot = item.rpartition("@") if "@" in item else (item, "", "1")
+        parts.append(c3.Part(read_stl(path), int(slot), Path(path).stem))
+    return c3.PrintObject(name or parts[0].name, parts)
+
+
+def cmd_print_project(args: argparse.Namespace) -> int:
+    from .printprep import creality3mf as c3
+
+    process = {}
+    for kv in args.set or []:
+        k, sep, v = kv.partition("=")
+        if not sep:
+            raise c3.ProjectError(f"--set expects key=value, got {kv!r}")
+        process[k] = v
+    proj = c3.Project([_object_arg(o) for o in args.objects], process=process, title=args.title or "")
+    c3.write_project(args.out, proj, args.template)
+    print(f"wrote {args.out}: {len(proj.objects)} object(s), {sum(len(o.parts) for o in proj.objects)} part(s)")
+    return 0
+
+
+def cmd_print_slots(args: argparse.Namespace) -> int:
+    from .printprep import creality3mf as c3
+
+    cfg = c3.load_template(args.template)
+    print(f"{cfg.get('printer_settings_id')} / {cfg.get('print_settings_id')}")
+    for s in c3.slots(cfg):
+        print(f"  slot {s['slot']}: {s['type']:<5} {s['colour']}  {s['preset']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="cad-egd", description="CAD EGD Gen Assistant: engineering drawing sets from CAD models")
     ap.add_argument("--version", action="version", version=f"cad-egd-gen-assistant {__version__}")
@@ -194,6 +272,37 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--json", action="store_true")
     fc(s)
     s.set_defaults(fn=cmd_part_check)
+    s = part.add_parser("draft", help="build + drawing + check + Creality project + report.json (exit 3 if the check fails)")
+    s.add_argument("spec")
+    s.add_argument("--out", required=True, help="output folder, e.g. <job folder>/ai")
+    s.add_argument("--profile", default="report-a4", choices=sorted(OUTPUT_PROFILES))
+    s.add_argument("--no-3mf", action="store_true", help="skip the Creality project even if the spec asks for one")
+    fc(s)
+    s.set_defaults(fn=cmd_part_draft)
+    s = part.add_parser("handoff", help="write a needs_human report.json instead of a model")
+    s.add_argument("--out", required=True)
+    s.add_argument("--reason", required=True)
+    s.add_argument("--question", action="append", help="open question for the operator (repeatable)")
+    s.add_argument("--library", action="append", metavar="SITE|QUERY|RESULT[|URL]", help="library search result (repeatable)")
+    s.add_argument("--job")
+    s.set_defaults(fn=cmd_part_handoff)
+    s = part.add_parser("validate-report", help="check a report.json against the cad-egd/report@1 contract")
+    s.add_argument("report")
+    s.set_defaults(fn=cmd_validate_report)
+
+    pr = sub.add_parser("print", help="print preparation (Creality Print projects)")
+    pr = pr.add_subparsers(dest="print_cmd", required=True)
+    s = pr.add_parser("project", help="write a Creality Print 7.3 project 3MF from STL files")
+    s.add_argument("out", help="output .3mf")
+    s.add_argument("objects", nargs="+", metavar="[NAME=]STL[@SLOT][+STL@SLOT...]",
+                   help="one object per argument; join parts of one object with + (e.g. base.stl@4+letters.stl@1)")
+    s.add_argument("--set", action="append", metavar="KEY=VALUE", help="process setting override (repeatable)")
+    s.add_argument("--title")
+    s.add_argument("--template", help="project_settings JSON to start from (default: the packaged SPARKX i7 template)")
+    s.set_defaults(fn=cmd_print_project)
+    s = pr.add_parser("slots", help="list the template's filament slots")
+    s.add_argument("--template")
+    s.set_defaults(fn=cmd_print_slots)
 
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):  # Ø, ×, ° on a Windows console
@@ -201,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(errors="replace")
     try:
         return int(args.fn(args))
-    except (ConfigError, CadError, SpecError, FileNotFoundError) as exc:
+    except (ConfigError, CadError, SpecError, FileNotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

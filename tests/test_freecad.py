@@ -88,3 +88,16 @@ def test_cli_part_commands(tmp_path, capsys):
     assert main(["part", "check", str(SPACER), str(step)]) == 3
     assert main(["part", "drawing", str(step), "--out", str(tmp_path / "d"), "--sheet", "A3"]) == 0
     assert (tmp_path / "d" / "reader-adapter-plate-drawing.pdf").exists()
+
+
+def test_draft_end_to_end(tmp_path, capsys):
+    from cad_egd.partgen.draft import run_draft
+    from cad_egd.report import validate_report
+
+    report, path = run_draft(PLATE, tmp_path / "ai")
+    assert report["status"] == "draft_ready", report["errors"]
+    assert validate_report(report, base=path.parent) == []
+    assert set(report["files"]) == {"spec", "step", "stl", "fcstd", "drawing_svg", "drawing_pdf", "creality_3mf"}
+    assert report["check"]["passed"] and report["tool"]["engine_version"].startswith("1.")
+    assert main(["part", "draft", str(SPACER), "--out", str(tmp_path / "ai2")]) == 0
+    assert "draft_ready" in capsys.readouterr().out

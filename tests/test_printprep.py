@@ -1,0 +1,135 @@
+"""STL reading and the Creality Print project writer: unzip the 3MF and check its structure."""
+
+import json
+import struct
+import xml.etree.ElementTree as ET
+import zipfile
+
+import pytest
+
+from cad_egd.cli import main
+from cad_egd.printprep import creality3mf as c3
+from cad_egd.printprep.stl import box, read_stl, write_ascii_stl
+
+CORE = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}"
+PROD = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}"
+
+
+def write_binary_stl(path, mesh):
+    v = mesh.vertices
+    data = bytearray(80) + struct.pack("<I", len(mesh.faces))
+    for a, b, c in mesh.faces:
+        data += struct.pack("<12fH", 0, 0, 0, *v[a], *v[b], *v[c], 0)
+    path.write_bytes(bytes(data))
+
+
+def test_stl_binary_and_ascii(tmp_path):
+    cube = box(10, 10, 10)
+    assert cube.volume() == pytest.approx(1000)
+    write_binary_stl(tmp_path / "b.stl", cube)
+    write_ascii_stl(tmp_path / "a.stl", cube)
+    for name in ("a.stl", "b.stl"):
+        m = read_stl(tmp_path / name)
+        assert len(m.vertices) == 8 and len(m.faces) == 12
+        assert m.volume() == pytest.approx(1000)
+        assert m.bounds() == ((0, 0, 0), (10, 10, 10))
+    (tmp_path / "x.stl").write_text("not a mesh", encoding="ascii")
+    with pytest.raises(ValueError, match="not an STL"):
+        read_stl(tmp_path / "x.stl")
+
+
+def two_colour_project():
+    base = box(40, 15, 3, z0=0)
+    letters = box(30, 8, 1.2, x0=5, y0=3.5, z0=3)
+    return c3.Project(
+        [c3.PrintObject("Name tag", [c3.Part(base, 4, "base"), c3.Part(letters, 1, "letters")]),
+         c3.PrintObject("Spare", [c3.Part(box(20, 20, 5, x0=100, y0=100, z0=7), 2)])],
+        process={"wall_loops": "4", "brim_type": "no_brim", "outer_wall_speed": "60"}, title="Test & tags",
+        flush_scale={(4, 1): 1.5})
+
+
+def test_project_structure(tmp_path):
+    out = tmp_path / "p.3mf"
+    template = c3.load_template()
+    base_flush = float(template["flush_volumes_matrix"][3 * 4 + 0])
+    cfg = c3.write_project(out, two_colour_project(), today="2026-12-09")
+    z = zipfile.ZipFile(out)
+    names = z.namelist()
+    assert names[:4] == ["[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model", "3D/_rels/3dmodel.model.rels"]
+    assert {"3D/Objects/object_1.model", "3D/Objects/object_2.model", "Metadata/model_settings.config",
+            "Metadata/project_settings.config", "Metadata/creality.config"} <= set(names)
+
+    # main model: components point at the object files; items lift the objects by h/2
+    model = ET.fromstring(z.read("3D/3dmodel.model"))
+    assert model.find(f"{CORE}metadata[@name='Title']").text == "Test & tags"
+    items = model.findall(f"{CORE}build/{CORE}item")
+    assert [float(i.get("transform").split()[-1]) for i in items] == [pytest.approx(2.1), pytest.approx(2.5)]
+    paths = {c.get(f"{PROD}path") for c in model.iter(f"{CORE}component")}
+    assert paths == {"/3D/Objects/object_1.model", "/3D/Objects/object_2.model"}
+    rels = ET.fromstring(z.read("3D/_rels/3dmodel.model.rels"))
+    assert {r.get("Target") for r in rels} == paths
+
+    # object meshes are centred on z = 0 (and in x, y), parts keep their relative placement
+    obj = ET.fromstring(z.read("3D/Objects/object_1.model"))
+    zs = [float(v.get("z")) for v in obj.iter(f"{CORE}vertex")]
+    xs = [float(v.get("x")) for v in obj.iter(f"{CORE}vertex")]
+    assert (min(zs), max(zs)) == (pytest.approx(-2.1), pytest.approx(2.1))
+    assert (min(xs), max(xs)) == (pytest.approx(-20), pytest.approx(20))
+    assert len(obj.findall(f"{CORE}resources/{CORE}object")) == 2
+
+    # per-part extruders
+    ms = ET.fromstring(z.read("Metadata/model_settings.config"))
+    parts = {p.find("metadata[@key='name']").get("value"): p.find("metadata[@key='extruder']").get("value")
+             for p in ms.iter("part")}
+    assert parts == {"base": "4", "letters": "1", "Spare": "2"}
+    assert len(ms.findall("plate/model_instance")) == 2 and len(ms.findall("assemble/assemble_item")) == 2
+
+    # settings: per-extruder keys stay lists, the overrides are declared, the purge is scaled
+    ps = json.loads(z.read("Metadata/project_settings.config"))
+    assert ps == cfg
+    assert ps["wall_loops"] == "4" and isinstance(ps["outer_wall_speed"], list)
+    assert set(ps["outer_wall_speed"]) == {"60"}
+    n = len(ps["filament_colour"])
+    assert ps["different_settings_to_system"] == ["brim_type;outer_wall_speed;wall_loops"] + [""] * (n + 1)
+    assert float(ps["flush_volumes_matrix"][3 * n + 0]) == round(base_flush * 1.5)
+
+
+@pytest.mark.parametrize("change, msg", [
+    (lambda p: p.process.update(not_a_setting="1"), "unknown Creality setting"),
+    (lambda p: setattr(p.objects[0].parts[0], "extruder", 9), "extruder 9 does not exist"),
+    (lambda p: setattr(p.objects[0], "position", (250.0, 130.0)), "does not fit"),
+    (lambda p: setattr(p.objects[0], "position", (110.0, 215.0)), "prime tower"),
+    (lambda p: p.objects.clear(), "at least one object"),
+])
+def test_project_errors(tmp_path, change, msg):
+    p = two_colour_project()
+    change(p)
+    with pytest.raises(c3.ProjectError, match=msg):
+        c3.write_project(tmp_path / "x.3mf", p)
+
+
+def test_slots_and_material_checks():
+    cfg = c3.load_template()
+    assert [s["type"] for s in c3.slots(cfg)] == ["PLA", "PLA", "PETG", "PLA"]
+    assert c3.slot_for(cfg, "petg") == 3
+    assert c3.slot_for(cfg, "PLA", "#6c84ff") == 4
+    c3.check_material(cfg, 3, "PETG")
+    with pytest.raises(c3.ProjectError, match="holds PLA, not PETG"):
+        c3.check_material(cfg, 1, "PETG")
+    with pytest.raises(c3.ProjectError, match="no slot holds ABS"):
+        c3.slot_for(cfg, "ABS")
+
+
+def test_cli_print_project(tmp_path, capsys):
+    write_ascii_stl(tmp_path / "base.stl", box(40, 15, 3))
+    write_ascii_stl(tmp_path / "top.stl", box(30, 8, 1, z0=3))
+    write_ascii_stl(tmp_path / "solo.stl", box(10, 10, 10))
+    out = tmp_path / "proj.3mf"
+    assert main(["print", "project", str(out), f"Tag={tmp_path / 'base.stl'}@4+{tmp_path / 'top.stl'}@1",
+                 str(tmp_path / "solo.stl"), "--set", "wall_loops=3"]) == 0
+    assert "2 object(s), 3 part(s)" in capsys.readouterr().out
+    ms = zipfile.ZipFile(out).read("Metadata/model_settings.config").decode()
+    assert 'value="Tag"' in ms and 'value="solo"' in ms
+    assert main(["print", "project", str(out), str(tmp_path / "solo.stl"), "--set", "nope=1"]) == 1
+    assert main(["print", "slots"]) == 0
+    assert "slot 3: PETG" in capsys.readouterr().out

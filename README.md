@@ -99,6 +99,31 @@ The drawing has the following:
 `part drawing` also accepts a bare STEP file. Its holes are then measured from the solid, with no
 provenance.
 
+### Unattended AI drafts
+
+`cad-egd part draft SPEC --out JOB/ai` runs the whole chain:
+1. build the solid;
+2. make the drawing;
+3. check the solid against the spec;
+4. write a Creality Print project, if the spec asks for one;
+5. write [`report.json`](docs/report-json.md): files, measured size, every dimension with its provenance,
+   assumptions, confidence and open questions.
+
+The [`draft-print-part`](.claude/skills/draft-print-part/SKILL.md) Claude Code skill and [`CLAUDE.md`](CLAUDE.md)
+define the workflow for a headless `claude -p` run:
+- read the job's brief, treated as untrusted text;
+- search model libraries;
+- write the spec;
+- draft;
+- report.
+
+The lessons behind it are in [docs/ai-modelling-playbook.md](docs/ai-modelling-playbook.md). Nothing is
+approved automatically: the report always says `approval.required: true`.
+
+`cad-egd print project OUT.3mf "Tag=base.stl@4+letters.stl@1"` writes a ready-to-open **Creality Print 7.3**
+project from STL files. Each object's parts go on their own extruder (CFS slot), with process overrides on top
+of a packaged SPARKX i7 template. `cad-egd print slots` lists the template's slots.
+
 ## Safety principles
 
 * **Dry run first.** Commands that change CAD files show the change list and only write with `--apply`.
