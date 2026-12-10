@@ -97,7 +97,8 @@ def test_draft_end_to_end(tmp_path, capsys):
     report, path = run_draft(PLATE, tmp_path / "ai")
     assert report["status"] == "draft_ready", report["errors"]
     assert validate_report(report, base=path.parent) == []
-    assert set(report["files"]) == {"spec", "step", "stl", "fcstd", "drawing_svg", "drawing_pdf", "concept_svg", "concept_pdf", "creality_3mf"}
+    assert set(report["files"]) == {"spec", "step", "stl", "fcstd", "drawing_svg", "drawing_pdf", "concept_svg", "concept_pdf",
+                                    "creality_3mf"}
     assert report["check"]["passed"] and report["tool"]["engine_version"].startswith("1.")
     assert main(["part", "draft", str(SPACER), "--out", str(tmp_path / "ai2")]) == 0
     assert "draft_ready" in capsys.readouterr().out
