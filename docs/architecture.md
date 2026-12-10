@@ -13,7 +13,7 @@
      review/  (M3)  rendered-sheet checks, drawing-vs-report comparison
      core/partspec  part spec: base + features, every dim read / derived / assumed (print parts)
      partgen/       spec -> solid (freecad_build: STEP + STL + FCStd; check = re-measure vs spec)
-     drawing/       techdraw_part: single-part sheet (views, dims, feature table, CONFIRM, title block)
+     drawing/       techdraw_part: single-part sheets: engineering (views, dims, feature table, CONFIRM, title block) + customer concept (diagram, overall sizes, small title block)
                     sheet: plain SVG + PDF writer (no dependencies)
      partgen/draft  one AI-draft run: build -> drawing -> check -> Creality 3MF -> report.json
      printprep/     STL reader, Creality Print 7.3 project 3MF writer (packaged settings template)

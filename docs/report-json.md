@@ -20,7 +20,7 @@ Discard** buttons. Code writes it, never the AI:
 | `status` | str | `draft_ready`, `check_failed`, `failed` or `needs_human` (below) |
 | `job` | str | job reference from the spec (`""` if none) |
 | `part` | object | `{name, part_number, material, process, description}` (`{}` without a spec) |
-| `files` | object | paths **relative to the report's folder**: `spec`, `step`, `stl`, `fcstd`, `drawing_svg`, `drawing_pdf`, and `creality_3mf` (when the spec has `print.creality`) |
+| `files` | object | paths **relative to the report's folder**: `spec`, `step`, `stl`, `fcstd`, `drawing_svg`, `drawing_pdf` (the engineering sheet), `concept_svg`, `concept_pdf` (the customer's proof-of-concept sheet: diagram and overall sizes only), and `creality_3mf` (when the spec has `print.creality`) |
 | `measured` | object | `size_mm [x, y, z]`, `volume_cm3`, `solids`, `valid`, `solid_mass_g` (100 % infill upper bound; real prints are lighter) |
 | `check` | object | `{passed, items: [{what, expected, measured, ok}], measured: {...}}` from `part check` |
 | `dimensions` | list | every dim: `{name, value, prov, source, expr?, depends_on_assumed?}` |

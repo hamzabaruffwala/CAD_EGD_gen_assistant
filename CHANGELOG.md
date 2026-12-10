@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Concept sheet for customers:** `part draft` and `part drawing` also write `<stem>-concept.svg/.pdf`: the diagram and its
+  overall sizes only, visible lines, a small title block ("PRELIMINARY CONCEPT FOR APPROVAL", material, scale, date) and
+  no feature table, notes, CONFIRM list or `*` marks. The report gains the optional `files.concept_svg` and
+  `files.concept_pdf` (`cad-egd/report@1` only gains optional fields). The engineering sheet is unchanged.
 - **Print parts (FreeCAD):** part spec `cad-egd/partspec@1` (plate/cylinder base; holes with
   countersink/counterbore/lead-in, pockets, bosses; rect/circle/linear patterns). Every number is tagged
   read / derived / assumed with a source; expressions are allowed and checked on load (`core/partspec.py`,

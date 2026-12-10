@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from cad_egd.core.partspec import load_spec
-from cad_egd.drawing.sheet import Canvas, text_width
+from cad_egd.drawing.sheet import HIDDEN, Canvas, text_width
 from cad_egd.drawing.techdraw_part import _measured_rows, describe, make_sheet
 from cad_egd.partgen.freecad_build import compare, stem_for
 from conftest import PLATE, SPACER
@@ -36,6 +36,24 @@ def test_plate_sheet_content():
         assert want in text, want
     assert (c.width, c.height) == (594, 420)  # report-a4 text sizes + this part: A2 at 1:1
     assert "1:1" in text
+
+
+def test_concept_sheet_is_the_diagram_with_overall_sizes_and_nothing_else():
+    spec = load_spec(PLATE)
+    views = box_views(90, 124, 6)
+    views["front"]["hidden"] = [[[-45, 1], [45, 1]]]
+    full = make_sheet(views, spec, date="2026-12-09")
+    c = make_sheet(views, spec, date="2026-12-09", concept=True)
+    text = svg_text(c.to_svg())
+    for want in ("Reader adapter plate", "PRELIMINARY CONCEPT FOR APPROVAL", "PETG", "2026-12-09", "90", "124",
+                 "PLAN", "FRONT", "ISOMETRIC"):
+        assert want in text, want
+    for gone in ("CONFIRM", "NOTES", "FEATURES", "*", "AI DRAFT", "cad-egd", "THRU", "tolerance", "mech_dx"):
+        assert gone not in text, gone
+    assert len(text) < len(svg_text(full.to_svg())) / 2          # far less text than the engineering sheet
+    assert (c.width, c.height) <= (full.width, full.height)      # and no taller strip to make room for it
+    assert any(it.style == HIDDEN for it in full.items)
+    assert not any(it.style == HIDDEN for it in c.items)         # no dashed hidden lines on the customer's sheet
 
 
 def test_sheet_size_and_profile_options():

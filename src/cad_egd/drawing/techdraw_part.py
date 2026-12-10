@@ -17,6 +17,7 @@ Conventions on the sheet:
 
 from __future__ import annotations
 
+import contextvars
 import datetime as _dt
 import math
 from collections.abc import Callable
@@ -57,8 +58,12 @@ def fmt(v: float) -> str:
     return f"{v:.2f}".rstrip("0").rstrip(".")
 
 
+#: concept sheets are for the customer: no "*" marks, because there is no CONFIRM list to explain them
+_plain: contextvars.ContextVar[bool] = contextvars.ContextVar("plain", default=False)
+
+
 def _ptext(p: Param) -> str:
-    return fmt(p.value) + ("*" if p.needs_confirm else "")
+    return fmt(p.value) + ("*" if p.needs_confirm and not _plain.get() else "")
 
 
 # ------------------------------------------------------------------------------------------- content
@@ -247,16 +252,43 @@ def _plan_layout(sheet: str, size_of: dict[str, tuple[float, float]], n_pat: int
 
 def make_sheet(views: dict[str, Any], spec: PartSpec | None = None, measure: dict[str, Any] | None = None,
                profile: str = "report-a4", sheet: str | None = None, title: str = "", date: str | None = None,
-               source_name: str = "") -> Canvas:
+               source_name: str = "", concept: bool = False) -> Canvas:
     """Lay out one part on one sheet. ``views`` is the worker's ``project`` reply (``views`` map).
 
     With ``sheet=None`` the smallest of A3 / A2 that shows the part at 1:1 or larger is used (A2 when even
     that cannot reach 1:1 at the profile's text heights).
+
+    ``concept=True`` is the customer's proof-of-concept sheet: the diagram and its overall sizes only (visible
+    lines, no hidden lines, no feature table, notes, CONFIRM list or ``*`` marks) with a small title block.
     """
+    token = _plain.set(concept)
+    try:
+        return _make_sheet(views, spec, measure, profile, sheet, title, date, source_name, concept)
+    finally:
+        _plain.reset(token)
+
+
+CONCEPT_BLOCK_H = 17.0
+
+
+def _concept_block(c: Canvas, x: float, y: float, w: float, spec: PartSpec | None, title: str, scale: str,
+                   date: str | None, t_title: float = 5.0, t_small: float = 2.8) -> None:
+    c.rect(x, y, w, CONCEPT_BLOCK_H, THICK)
+    date = date or _dt.date.today().isoformat()
+    c.text(x + 3, y + CONCEPT_BLOCK_H - 2.5 - t_title, title, _fit(title, t_title, w - 6, True), bold=True)
+    mat = spec.material if spec else ""
+    c.text(x + 3, y + 5.4, "PRELIMINARY CONCEPT FOR APPROVAL" + (f"  ·  {mat}" if mat else ""),
+           _fit("PRELIMINARY CONCEPT FOR APPROVAL" + (f"  ·  {mat}" if mat else ""), t_small, w - 6), colour="#b00000")
+    c.text(x + 3, y + 1.6, f"Scale {scale}  ·  mm  ·  {date}", _fit(f"Scale {scale}  ·  mm  ·  {date}", t_small, w - 6),
+           colour=GREY)
+
+
+def _make_sheet(views: dict[str, Any], spec: PartSpec | None, measure: dict[str, Any] | None, profile: str,
+                sheet: str | None, title: str, date: str | None, source_name: str, concept: bool) -> Canvas:
     sizes = {k: v * 1000 for k, v in OUTPUT_PROFILES[profile].items()}
     t_dim, t_note, t_lab, t_tag = sizes["dimension"], sizes["notes"], sizes["labels"], sizes["balloons"]
     title = title or (spec.name if spec else "Part")
-    rows = feature_rows(spec) if spec else _measured_rows(measure or {})
+    rows = [] if concept else (feature_rows(spec) if spec else _measured_rows(measure or {}))
     m = 10.0
     size_of = {n: (v["bbox"][1][0] - v["bbox"][0][0], v["bbox"][1][1] - v["bbox"][0][1]) for n, v in views.items()}
     n_pat = sum(1 for f in (spec.features if spec else []) if f.pattern.get("type") == "rect")
@@ -264,6 +296,8 @@ def make_sheet(views: dict[str, Any], spec: PartSpec | None = None, measure: dic
 
     def plan_for(name: str) -> tuple[_Layout, list[tuple[str, bool]], float]:
         W, _ = SHEETS[name]
+        if concept:
+            return _plan_layout(name, size_of, n_pat, CONCEPT_BLOCK_H + 3, sizes, m), [], min(120.0, (W - 2 * m) * 0.45)
         tb_w = min(190.0, (W - 2 * m) * 0.45)
         lines = _text_lines(spec, rows, W - 2 * m - tb_w - 8, t_note)
         strip = max(_title_block_height(t_note, t_lab), len(lines) * line_h + 6)
@@ -302,7 +336,7 @@ def make_sheet(views: dict[str, Any], spec: PartSpec | None = None, measure: dic
             return cx + (u - vcx) * k, cy + (w - vcy) * k
 
         transforms[name] = tf
-        for pl in v.get("hidden", []):
+        for pl in ([] if concept else v.get("hidden", [])):
             c.polyline([tf(*p) for p in pl], HIDDEN)
         for pl in v.get("smooth", []):
             c.polyline([tf(*p) for p in pl], THIN)
@@ -380,7 +414,10 @@ def make_sheet(views: dict[str, Any], spec: PartSpec | None = None, measure: dic
         c.circle(end[0], end[1], tag_r, Style(0.3, (), "#000000", "#ffffff"))
         c.text(end[0], end[1] - t_tag * 0.35, r.tag, t_tag * 0.7, "middle")
 
-    _title_block(c, W - m - tb_w, m, tb_w, spec, title, scale_label(s), date, source_name, t_note, t_lab)
+    if concept:
+        _concept_block(c, W - m - tb_w, m, tb_w, spec, title, scale_label(s), date)
+    else:
+        _title_block(c, W - m - tb_w, m, tb_w, spec, title, scale_label(s), date, source_name, t_note, t_lab)
     return c
 
 
@@ -404,7 +441,7 @@ def _overall_texts(spec: PartSpec | None, measure: dict[str, Any] | None, views:
         else:  # bosses add to the height
             bosses = [f for f in spec.features if f.type == "boss"]
             star = h_param.needs_confirm or any(f.params["height"].needs_confirm for f in bosses)
-            htxt = fmt(hi[2] - lo[2]) + ("*" if star else "")
+            htxt = fmt(hi[2] - lo[2]) + ("*" if star and not _plain.get() else "")
         return w, dd, htxt
     bb = (measure or {}).get("bbox") or [[0, 0, 0], [0, 0, 0]]
     return tuple(fmt(bb[1][i] - bb[0][i]) for i in range(3))  # type: ignore[return-value]
@@ -495,7 +532,8 @@ def _title_block(c: Canvas, x: float, y: float, w: float, spec: PartSpec | None,
 # ------------------------------------------------------------------------------------------- entry point
 def drawing(spec: PartSpec | None, solid: str | Path, out_dir: str | Path, stem: str, profile: str = "report-a4",
             sheet: str | None = None, python: str | Path | None = None, date: str | None = None) -> dict[str, str]:
-    """Project ``solid`` and write ``<stem>-drawing.svg`` and ``.pdf`` into ``out_dir``."""
+    """Project ``solid`` and write ``<stem>-drawing.svg/.pdf`` (the engineering sheet) and
+    ``<stem>-concept.svg/.pdf`` (the customer's proof-of-concept sheet) into ``out_dir``."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     reply = project(solid, python=python)
@@ -506,4 +544,8 @@ def drawing(spec: PartSpec | None, solid: str | Path, out_dir: str | Path, stem:
                    title=spec.name if spec else Path(solid).stem)
     svg, pdf = out / f"{stem}-drawing.svg", out / f"{stem}-drawing.pdf"
     c.save(svg, pdf)
-    return {"drawing_svg": str(svg), "drawing_pdf": str(pdf)}
+    cc = make_sheet(reply["views"], spec, measure, profile, sheet, date=date, source_name=Path(solid).name,
+                    title=spec.name if spec else Path(solid).stem, concept=True)
+    csvg, cpdf = out / f"{stem}-concept.svg", out / f"{stem}-concept.pdf"
+    cc.save(csvg, cpdf)
+    return {"drawing_svg": str(svg), "drawing_pdf": str(pdf), "concept_svg": str(csvg), "concept_pdf": str(cpdf)}

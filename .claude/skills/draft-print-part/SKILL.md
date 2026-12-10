@@ -57,6 +57,10 @@ a part**:
    - `review`: `confidence` (`low` if key interfaces are guessed), `library_search`, and `open_questions`.
      The open questions are the fewest measurements that would replace the assumptions, most critical
      first, plus a fit coupon if an interface is assumed.
+   - `notes` (drawing notes) are for the person reading the drawing: at most three short, plain statements of fact
+     about the part ("Edges 0.5 mm chamfer"). No commentary, no "note that", nothing about how or by whom it was
+     drafted, nothing that belongs in `open_questions`. The customer's concept sheet (`*-concept.pdf`) is made
+     automatically and carries none of these notes, so never rely on them to explain the shape.
    - Set `job` to the job number.
 4. **Draft:** `cad-egd part draft JOB/ai/<part-number>.yaml --out JOB/ai`. This builds the STEP, STL and
    FCStd files, writes the drawing (SVG and PDF), checks the solid against the spec, writes the Creality
