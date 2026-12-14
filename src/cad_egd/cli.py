@@ -244,12 +244,12 @@ def cmd_print_settings(args: argparse.Namespace) -> int:
             raise c3.ProjectError(f"--set expects key=value, got {kv!r}")
         process[k] = v
     if process and not args.out:
-        raise c3.ProjectError("--set needs --out (a new file; the project is replaced only after approval)")
+        raise c3.ProjectError("--set needs --out (a new file, or the project itself with --replace)")
     cfg = c3.project_settings(args.project)
     keys = args.get or [k for k in c3.COMMON if k in cfg]
     res: dict = {"project": str(Path(args.project).resolve()), "settings": {k: cfg.get(k) for k in keys}}
     if process:
-        res["changed"] = c3.patch_settings(args.project, args.out, process)
+        res["changed"] = c3.patch_settings(args.project, args.out, process, args.replace)
         res["out"] = str(Path(args.out).resolve())
     res["ok"] = True
     _emit(res, args)
@@ -278,7 +278,7 @@ def cmd_se_edit(args: argparse.Namespace) -> int:
     from .adapters.solidedge import session
 
     res = session.edit(Path(args.part), session.load_ops(Path(args.ops)), Path(args.out),
-                       Path(args.stl) if args.stl else None)
+                       Path(args.stl) if args.stl else None, args.replace)
     _emit(res, args)
     return 0 if res["ok"] else 3
 
@@ -369,7 +369,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("project")
     s.add_argument("--get", action="append", metavar="KEY", help="a setting to show (repeatable; default: the common ones)")
     s.add_argument("--set", action="append", metavar="KEY=VALUE", help="a setting to change (repeatable)")
-    s.add_argument("--out", help="the changed copy (a new file, never the project itself)")
+    s.add_argument("--out", help="the changed copy (a new file, or the project itself with --replace)")
+    s.add_argument("--replace", action="store_true", help="allow --out to be the project itself (the caller keeps the backup)")
     s.add_argument("--result", help="also write the JSON result to this file")
     s.set_defaults(fn=cmd_print_settings)
     s = pr.add_parser("slots", help="list the template's filament slots")
@@ -397,8 +398,9 @@ def main(argv: list[str] | None = None) -> int:
                                    "delete) to a copy of a part; exit 3 when an op failed")
     s.add_argument("part")
     s.add_argument("--ops", required=True, help="the ops JSON file")
-    s.add_argument("--out", required=True, help="the edited part (a new file, never the part itself)")
+    s.add_argument("--out", required=True, help="the edited part (a new file, or the part itself with --replace)")
     s.add_argument("--stl", help="also export the edited part as a mm STL")
+    s.add_argument("--replace", action="store_true", help="allow --out to be the part itself (the caller keeps the backup)")
     s.add_argument("--result", help="also write the JSON result to this file")
     s.set_defaults(fn=cmd_se_edit)
     s = se.add_parser("inspect", help="features, named dimensions/variables and overall size of a part (JSON)")

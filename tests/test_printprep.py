@@ -157,3 +157,11 @@ def test_settings_are_changed_on_a_copy_and_everything_else_is_kept(tmp_path, ca
     capsys.readouterr()
     assert main(["print", "settings", str(out), "--get", "wall_loops"]) == 0
     assert '"wall_loops"' in capsys.readouterr().out
+
+
+def test_settings_can_replace_the_project_when_asked(tmp_path):
+    src = tmp_path / "tag.3mf"
+    c3.write_project(src, two_colour_project(), today="2026-12-09")
+    assert main(["print", "settings", str(src), "--set", "wall_loops=6", "--out", str(src), "--replace"]) == 0
+    assert c3.project_settings(src)["wall_loops"] in ("6", ["6"])
+    assert not (tmp_path / "tag.3mf.part").exists()

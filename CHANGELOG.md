@@ -30,6 +30,8 @@ All notable changes to this project are recorded here. The format follows
 - **`cad-egd print settings PROJECT [--set K=V --out NEW]`:** shows or changes a Creality Print project's process
   settings on a copy; every other entry is copied byte for byte.
 - `--result FILE` on `se edit`, `se drawing` and `print settings`; `--scale` on `se drawing`.
+- **`job-assistant` skill** and `--replace` on `se edit` / `print settings`: the Solv3D app's per-job conversation works
+  in the job folder like a repo (answers questions, changes and makes files in place); the app keeps the backups.
 - **`edit-job-file` skill:** the headless workflow for the Solv3D app's "Ask AI to change this": one target file, work
   only in the edit's own folder, finish with `result.json` and `summary.md`.
 - **Concept sheet for customers:** `part draft` and `part drawing` also write `<stem>-concept.svg/.pdf`: the diagram and its

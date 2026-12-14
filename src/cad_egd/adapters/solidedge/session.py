@@ -602,11 +602,12 @@ def load_ops(path: Path) -> list[dict]:
     return data["ops"]
 
 
-def edit(part: Path, ops: list[dict], out: Path, stl: Path | None = None) -> dict:
-    """Apply `ops` to a copy of `part`, save it as `out` (never over `part`), optionally export a mm STL."""
+def edit(part: Path, ops: list[dict], out: Path, stl: Path | None = None, replace: bool = False) -> dict:
+    """Apply `ops` to a copy of `part` and save it as `out`, optionally exporting a mm STL. `out` may be
+    the part itself only with `replace` (the caller keeps the backup; the Solv3D job assistant does)."""
     part, out = Path(part).resolve(), Path(out).resolve()
-    if out == part:
-        raise CadError("--out must be a new file: the part itself is replaced only after approval")
+    if out == part and not replace:
+        raise CadError("--out must be a new file (or pass --replace when the caller keeps a backup)")
     if not part.is_file():
         raise CadError(f"{part} not found")
     res: dict = {"schema": EDIT_SCHEMA, "part": str(part), "out": str(out), "ops": []}

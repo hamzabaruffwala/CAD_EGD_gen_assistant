@@ -137,7 +137,9 @@ a copy with them changed and everything else (objects, colours, placement) kept.
 
 `se edit`, `se drawing` and `print settings` take `--result FILE` to keep their JSON. The
 [`edit-job-file`](.claude/skills/edit-job-file/SKILL.md) skill uses them to change a job's part, drawing or project as
-asked, always on a copy for the operator to approve.
+asked, always on a copy for the operator to approve. The [`job-assistant`](.claude/skills/job-assistant/SKILL.md) skill is
+the app's per-job conversation: the job folder is its working directory and it changes files in place (`--replace`),
+with the app keeping every previous copy.
 
 ## Safety principles
 

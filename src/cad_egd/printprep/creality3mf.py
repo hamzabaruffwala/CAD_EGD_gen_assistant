@@ -133,13 +133,13 @@ def project_settings(path: str | Path) -> dict[str, Any]:
         raise ProjectError(f"{path} isn't a readable Creality Print project: {exc}") from exc
 
 
-def patch_settings(src: str | Path, out: str | Path, process: dict[str, Any]) -> dict[str, Any]:
+def patch_settings(src: str | Path, out: str | Path, process: dict[str, Any], replace: bool = False) -> dict[str, Any]:
     """Copy the project to `out` with `process` written into its settings; every other entry (objects,
     plates, colours, part placement) is copied as it is. Returns {key: [old, new]}."""
     import zipfile
     src, out = Path(src).resolve(), Path(out).resolve()
-    if src == out:
-        raise ProjectError("--out must be a new file: the project itself is replaced only after approval")
+    if src == out and not replace:
+        raise ProjectError("--out must be a new file (or pass --replace when the caller keeps a backup)")
     cfg = project_settings(src)
     before = {k: cfg.get(k) for k in process}
     for k, v in process.items():
@@ -151,10 +151,12 @@ def patch_settings(src: str | Path, out: str | Path, process: dict[str, Any]) ->
     if isinstance(diff, list) and diff:                # keep the keys already marked as changed
         diff[0] = ";".join(sorted(set(filter(None, str(diff[0]).split(";"))) | set(process)))
     out.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+    tmp = out.with_name(out.name + ".part")
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
         for info in zin.infolist():
             data = json.dumps(cfg, indent=4).encode("utf-8") if info.filename == SETTINGS else zin.read(info.filename)
             zout.writestr(info, data)
+    tmp.replace(out)
     return {k: [before[k], cfg[k]] for k in process}
 
 
