@@ -233,6 +233,15 @@ def cmd_se_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_se_drawing(args: argparse.Namespace) -> int:
+    from .adapters.solidedge import session
+
+    res = session.drawing(Path(args.part), Path(args.dft), Path(args.pdf) if args.pdf else None,
+                          Path(args.template) if args.template else None, args.note or "")
+    print(json.dumps(res, indent=2))
+    return 0
+
+
 def cmd_se_inspect(args: argparse.Namespace) -> int:
     from .adapters.solidedge import session
 
@@ -326,6 +335,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--stl", help="STL to write (its .log beside it says millimetres)")
     s.add_argument("--step", help="STEP to write")
     s.set_defaults(fn=cmd_se_export)
+    s = se.add_parser("drawing", help="make a .dft from a part (views, scale, title, size note) or update an existing one; "
+                                      "optional PDF")
+    s.add_argument("part")
+    s.add_argument("--dft", required=True, help="drawing to make, or to update when it exists")
+    s.add_argument("--pdf", help="also export the sheet as PDF")
+    s.add_argument("--template", help="draft template (default: Solid Edge's ISO Metric draft)")
+    s.add_argument("--note", help="one more line for the note box")
+    s.set_defaults(fn=cmd_se_drawing)
     s = se.add_parser("inspect", help="features, named dimensions/variables and overall size of a part (JSON)")
     s.add_argument("part")
     s.set_defaults(fn=cmd_se_inspect)

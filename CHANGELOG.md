@@ -13,6 +13,12 @@ All notable changes to this project are recorded here. The format follows
   unit option is left alone, the export is read back, scaled by the unit its log names and rewritten as binary,
   and the log beside it is rewritten to say millimetres. `inspect` prints features, named dimensions (mm / degrees)
   and the overall size as JSON. Needs the `solidedge` extra (pywin32).
+- **`cad-egd se drawing PART --dft OUT [--pdf OUT]`:** makes a Solid Edge drawing from a part on the ISO Metric draft
+  template: front, top and right views folded from the front plus an isometric view, at the largest standard scale that
+  fits (a view's range carries a fixed margin that does not scale, so the fit uses the part's real size), the title, and a
+  note box with the scale, the overall size and the named model dimensions. When the `.dft` exists its views are
+  updated to the part instead (`UpdateAll`). Placed dimensions are left to the person drawing: retrieving model
+  dimensions through the API failed on ordered parts.
 - **Concept sheet for customers:** `part draft` and `part drawing` also write `<stem>-concept.svg/.pdf`: the diagram and its
   overall sizes only, visible lines, a small title block ("PRELIMINARY CONCEPT FOR APPROVAL", material, scale, date) and
   no feature table, notes, CONFIRM list or `*` marks. The report gains the optional `files.concept_svg` and

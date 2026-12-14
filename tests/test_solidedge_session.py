@@ -31,6 +31,8 @@ class Doc:
         self.path, self.unit, self.closed = path, unit, False
         self.DesignEdgebarFeatures = Coll([type("F", (), {"Name": "ExtrudedProtrusion_1", "Suppress": False})()])
         self.Variables = type("V", (), {"Query": lambda s, *a: Coll([Var("Linear_1", 0.025), Var("Angular_1", 1.5707963, 10)])})()
+        body = type("B", (), {"GetRange": lambda s: ((0, 0, 0), (0.025, 0.00935, 0.0398))})()
+        self.Models = Coll([type("M", (), {"Body": body})()])
 
     def SaveAs(self, out):
         out = Path(out)
@@ -100,3 +102,106 @@ def test_inspect_lists_features_and_dimensions(tmp_path, fake):
     assert out["variables"] == [{"name": "Linear_1", "value": 25.0, "unit": "mm"},
                                 {"name": "Angular_1", "value": 90.0, "unit": "deg"}]
     assert fake[0].quit
+
+
+class View:
+    def __init__(self, w, h, x, y, scale=1.0):
+        self.w, self.h, self.x, self.y, self.ScaleFactor = w, h, x, y, scale
+
+    def Range(self):
+        s = self.ScaleFactor
+        return (self.x, self.y, self.x + self.w * s + 0.0127, self.y + self.h * s + 0.0127)
+
+    def GetOrigin(self):
+        return self.x, self.y
+
+    def SetOrigin(self, x, y):
+        self.x, self.y = x, y
+
+
+class Draft:
+    def __init__(self, app, path=None):
+        self.app, self.path, self.saved, self.updated, self.text = app, path, [], False, None
+        part = self
+        self.views = []
+
+        class Views:
+            def AddPartView(self, link, orient, scale, x, y, kind):
+                v = View(*({4: (0.025, 0.0398), 9: (0.035, 0.045)}[orient]), x, y, scale)
+                part.views.append(v)
+                return v
+
+            def AddByFold(self, src, fold, x, y):
+                v = View(*({1: (0.025, 0.00935), 3: (0.00935, 0.0398)}[fold]), x, y, src.ScaleFactor)
+                part.views.append(v)
+                return v
+
+        class Boxes:
+            def Add(self, x, y, z):
+                box = type("T", (), {})()
+                part.box = box
+                return box
+
+        sheet = type("S", (), {})()
+        sheet.SheetSetup = type("SS", (), {"SheetWidth": 0.594, "SheetHeight": 0.42})()
+        sheet.DrawingViews, sheet.TextBoxes = Views(), Boxes()
+        self.ActiveSheet = sheet
+        self.ModelLinks = type("ML", (), {"Add": lambda s, p: ("link", p)})()
+        self.SummaryInfo = type("SI", (), {})()
+
+    def UpdateAll(self, force):
+        self.updated = True
+
+    def SaveAs(self, out):
+        Path(out).write_text("pdf" if str(out).endswith(".pdf") else "dft")
+        self.saved.append(Path(out).suffix)
+
+    def Close(self, save):
+        pass
+
+
+@pytest.fixture
+def draft_app(monkeypatch, tmp_path):
+    made = []
+
+    def factory():
+        a = App()
+        a.drafts = []
+
+        class Docs:
+            def Open(self, p):
+                if str(p).endswith(".dft"):
+                    d = Draft(a, p)
+                    a.drafts.append(d)
+                    return d
+                return Doc(p, "Inch")
+
+            def Add(self, progid, template):
+                d = Draft(a)
+                a.drafts.append(d)
+                return d
+        a.Documents = Docs()
+        made.append(a)
+        return a
+    tpl = tmp_path / "iso metric draft.dft"
+    tpl.write_text("template")
+    monkeypatch.setattr(session, "app_factory", factory)
+    monkeypatch.setattr(session, "default_template", lambda: tpl)
+    return made
+
+
+def test_a_drawing_is_made_to_fit_then_updated(tmp_path, draft_app):
+    part = tmp_path / "stand.par"
+    part.write_bytes(b"x")
+    res = session.drawing(part, tmp_path / "stand.dft", tmp_path / "stand-drawing.pdf")
+    assert (res["action"], res["scale"]) == ("made", "4:1")
+    d = [x for a in draft_app for x in a.drafts][0]
+    assert all(v.ScaleFactor == 4 for v in d.views)
+    assert all(v.Range()[2] <= 0.594 * 0.78 + 1e-9 and v.Range()[3] <= 0.42 * 0.82 + 1e-9 for v in d.views)
+    assert "SCALE 4:1" in d.box.Text and "MODEL DIMENSIONS: Linear_1 = 25 mm" in d.box.Text
+    assert d.SummaryInfo.Title == "stand"
+    assert (tmp_path / "stand.dft").read_text() == "dft" and (tmp_path / "stand-drawing.pdf").read_text() == "pdf"
+    res = session.drawing(part, tmp_path / "stand.dft")
+    assert res["action"] == "updated"
+    assert [x for a in draft_app for x in a.drafts][-1].updated
+    assert all(a.quit for a in draft_app)

@@ -75,6 +75,7 @@ Export or inspect a single part with a hidden Solid Edge of its own (your open S
 ```console
 $ cad-egd se export stand.par --stl stand.stl --step stand.step   # STL always in millimetres; prints JSON
 $ cad-egd se inspect stand.par                                     # features, named dimensions, overall size
+$ cad-egd se drawing stand.par --dft stand.dft --pdf stand.pdf     # views + scale + size note; updates an existing .dft
 ```
 
 Set `cad: solidedge` and point `models:` at the folder holding your `.par`/`.asm` files. `cad-egd props` then

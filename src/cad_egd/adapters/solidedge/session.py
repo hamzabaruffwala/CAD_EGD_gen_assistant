@@ -216,3 +216,132 @@ def variables(doc) -> list[dict]:
         except Exception:  # noqa: BLE001
             continue
     return out
+
+
+# ------------------------------------------------------------------------------------ drawings --
+
+FRONT, TOP_FOLD, RIGHT_FOLD, ISO = 4, 1, 3, 9          # igFrontView, igFoldUp, igFoldRight, igTopFrontRightView
+SCALES = [10, 5, 4, 2, 1.5, 1, 0.5, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01]
+
+
+def default_template() -> Path | None:
+    import os
+    base = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Siemens"
+    hits = sorted(base.glob("Solid Edge */Template/ISO Metric/iso metric draft.dft"))
+    return hits[-1] if hits else None
+
+
+def _size(v) -> tuple[float, float]:
+    x1, y1, x2, y2 = v.Range()
+    return x2 - x1, y2 - y1
+
+
+def _move(v, minx: float, miny: float) -> None:
+    x1, y1, _, _ = v.Range()
+    ox, oy = v.GetOrigin()
+    v.SetOrigin(ox + (minx - x1), oy + (miny - y1))
+
+
+def _scale_text(s: float) -> str:
+    return f"{s:g}:1" if s >= 1 else f"1:{1 / s:g}"
+
+
+def _layout(doc, link, area_w: float, area_h: float, gap: float = 0.025, size_mm=None):
+    """Front, top (folded up), right (folded right) and an isometric view at the largest standard
+    scale that fits the area; the views are aligned on their folds."""
+    dvs = doc.ActiveSheet.DrawingViews
+    front = dvs.AddPartView(link, FRONT, 1.0, 0.1, 0.1, 0)
+    top = dvs.AddByFold(front, TOP_FOLD, 0.1, 0.3)
+    right = dvs.AddByFold(front, RIGHT_FOLD, 0.3, 0.1)
+    (fw, fh), (_, th), (rw, _) = _size(front), _size(top), _size(right)
+    margin = 0.0
+    if size_mm and all(size_mm):                     # a view's range has a fixed margin that doesn't scale
+        x, y, z = (v / 1000.0 for v in size_mm)
+        margin = max(0.0, min(fw - x, fh - z))
+        fw, fh, th, rw = x, z, y, y
+    g = gap + margin
+    block = lambda s: ((fw + rw) * s * 1.45 + 3 * g, (fh + th) * s + 3 * g)               # noqa: E731  (iso ~ 0.45 more)
+    scale = next((s for s in SCALES if block(s)[0] <= area_w and block(s)[1] <= area_h), SCALES[-1])
+    for v in (front, top, right):
+        if abs(v.ScaleFactor - scale) > 1e-9:
+            v.ScaleFactor = scale
+    x0, y0 = max(gap, (area_w - block(scale)[0]) / 2 + gap), max(gap * 2, (area_h - block(scale)[1]) / 2 + gap)
+    _move(front, x0, y0)
+    _move(top, x0, y0 + fh * scale + g)
+    _move(right, x0 + fw * scale + g, y0)
+    iso = dvs.AddPartView(link, ISO, scale, 0.1, 0.1, 0)
+    iw, ih = _size(iso)
+    _move(iso, min(x0 + (fw + rw) * scale + 2 * g, max(x0, area_w - iw)),
+          max(y0, min(y0 + fh * scale + g, area_h - ih)))                       # stays inside the area
+    return scale, (front, top, right, iso)
+
+
+def drawing(part: Path, dft: Path, pdf: Path | None = None, template: Path | None = None,
+            note: str = "") -> dict:
+    """Make `dft` from `part` (front/top/right/iso views at a standard scale, title, a note with
+    the overall size and the named dimensions) or, when `dft` exists, update its views to the part
+    as it is now. Writes `pdf` too when given. Placed dimensions are left to the person drawing."""
+    part, dft = Path(part).resolve(), Path(dft).resolve()
+    if not part.is_file():
+        raise CadError(f"{part} not found")
+    res: dict = {"part": str(part), "dft": str(dft), "written": []}
+    info = inspect(part)
+    with tempfile.TemporaryDirectory(prefix="cad-egd-se-") as tmp, session() as app:
+        t = Path(tmp)
+        work = t / dft.name
+        if dft.is_file():
+            shutil.copy2(dft, work)
+            doc = open_doc(app, work)
+            res["action"] = "updated"
+            try:
+                doc.UpdateAll(True)
+            except Exception as exc:  # noqa: BLE001
+                raise CadError(f"Solid Edge couldn't update the drawing's views: {exc}") from exc
+        else:
+            tpl = Path(template) if template else default_template()
+            if tpl is None or not tpl.is_file():
+                raise CadError("no Solid Edge drawing template found (ISO Metric draft)")
+            doc = app.Documents.Add("SolidEdge.DraftDocument", str(tpl))
+            res["action"] = "made"
+            sheet = doc.ActiveSheet
+            w, h = sheet.SheetSetup.SheetWidth, sheet.SheetSetup.SheetHeight
+            link = doc.ModelLinks.Add(str(part))
+            scale, _views = _layout(doc, link, w * 0.78, h * 0.82, size_mm=info.get("size_mm"))
+            res["scale"] = _scale_text(scale)
+            size = info.get("size_mm")
+            lines = [f"{part.stem.upper()}   SCALE {_scale_text(scale)}   DIMENSIONS IN MM"]
+            if size:
+                lines.append("OVERALL SIZE (FROM THE MODEL): " + " x ".join(f"{v:.2f}" for v in size) + " MM")
+            named = [f"{v['name']} = {v['value']:g} {v['unit']}".strip() for v in info.get("variables", [])][:12]
+            if named:
+                lines.append("MODEL DIMENSIONS: " + ";  ".join(named))
+            if note:
+                lines.append(note)
+            try:
+                tb = sheet.TextBoxes.Add(0.03, h - 0.03, 0)
+                tb.Text = "\r\n".join(lines)
+            except Exception:  # noqa: BLE001 - a note is a nicety
+                pass
+            try:
+                doc.SummaryInfo.Title = part.stem
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            doc.SaveAs(str(work))
+            if pdf is not None:
+                doc.SaveAs(str(t / "out.pdf"))
+        finally:
+            try:
+                doc.Close(False)
+            except Exception:  # noqa: BLE001
+                pass
+        dft.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(work), dft)
+        res["written"].append(str(dft))
+        if pdf is not None and (t / "out.pdf").is_file():
+            pdf = Path(pdf).resolve()
+            shutil.move(str(t / "out.pdf"), pdf)
+            res["pdf"] = str(pdf)
+            res["written"].append(str(pdf))
+    res["size_mm"] = info.get("size_mm")
+    return res
