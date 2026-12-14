@@ -376,25 +376,14 @@ PLANES = {"top": 1, "right": 2, "front": 3}          # RefPlane_1 XY, RefPlane_2
 OPS = ("set_dimension", "hole", "cut_rect", "pad_circle", "pad_rect", "delete")
 
 
-def part_document(doc):
-    """`doc` with Part.tlb's type info: the synchronous-model PMI dimensions are invisible to late binding."""
-    if not hasattr(doc, "_oleobj_"):                   # not a COM object (tests)
-        return doc
-    try:
-        import pythoncom
-        import win32com.client
-        tlb = next(Path(p) / "Part.tlb" for p in _program_dirs() if (Path(p) / "Part.tlb").is_file())
-        a = pythoncom.LoadTypeLib(str(tlb)).GetLibAttr()
-        win32com.client.gencache.EnsureModule(str(a[0]), a[1], a[3], a[4])
-        return win32com.client.CastTo(doc, "PartDocument")
-    except Exception:  # noqa: BLE001 - fall back to what late binding can do
-        return doc
-
-
-def _program_dirs() -> list[str]:
-    import os
-    base = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Siemens"
-    return [str(p) for p in sorted(base.glob("Solid Edge */Program"), reverse=True)]
+def pmi(doc):
+    """The part's PMI (where a synchronous part keeps its dimensions). Late binding asks for it the wrong way
+    ("member not found"), so it is fetched as a plain property-get by its dispatch id. No type-library
+    wrappers are generated: once they exist, win32com hands back part-typed objects even for drawings."""
+    import pythoncom
+    import win32com.client.dynamic
+    raw = doc._oleobj_
+    return win32com.client.dynamic.Dispatch(raw.Invoke(raw.GetIDsOfNames("PMI"), 0, pythoncom.DISPATCH_PROPERTYGET, True))
 
 
 def _body(doc) -> tuple[list[float], float]:
@@ -407,7 +396,7 @@ def _dims(doc) -> dict:
     """Named dimensions: synchronous parts keep them in PMI; ordered parts in Variables."""
     out = {}
     try:
-        ds = part_document(doc).PMI.Dimensions
+        ds = (doc.PMI if not hasattr(doc, "_oleobj_") else pmi(doc)).Dimensions
         for i in range(1, ds.Count + 1):
             d = ds.Item(i)
             out[str(d.VariableTableName)] = d

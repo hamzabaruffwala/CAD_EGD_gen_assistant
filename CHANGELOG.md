@@ -30,6 +30,9 @@ All notable changes to this project are recorded here. The format follows
 - **`cad-egd print settings PROJECT [--set K=V --out NEW]`:** shows or changes a Creality Print project's process
   settings on a copy; every other entry is copied byte for byte.
 - `--result FILE` on `se edit`, `se drawing` and `print settings`; `--scale` on `se drawing`.
+- **Fixed:** `se drawing` failed after any `se edit` had run on the machine ("no attribute 'AddPartView'"): reaching a
+  synchronous part's PMI generated win32com wrappers for Part.tlb, and from then on drawings came back part-typed. PMI
+  is now fetched with a plain property-get by dispatch id, and no wrappers are generated.
 - **`job-assistant` skill** and `--replace` on `se edit` / `print settings`: the Solv3D app's per-job conversation works
   in the job folder like a repo (answers questions, changes and makes files in place); the app keeps the backups.
 - **`edit-job-file` skill:** the headless workflow for the Solv3D app's "Ask AI to change this": one target file, work
