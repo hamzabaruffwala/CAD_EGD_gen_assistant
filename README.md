@@ -70,6 +70,13 @@ it, and the floor slab is left out because it is a reference part.
 
 ## Using it with Solid Edge
 
+Export or inspect a single part with a hidden Solid Edge of its own (your open Solid Edge window is not touched):
+
+```console
+$ cad-egd se export stand.par --stl stand.stl --step stand.step   # STL always in millimetres; prints JSON
+$ cad-egd se inspect stand.par                                     # features, named dimensions, overall size
+```
+
 Set `cad: solidedge` and point `models:` at the folder holding your `.par`/`.asm` files. `cad-egd props` then
 writes each part's title and material text through Solid Edge's file-properties component (Solid Edge itself
 does not need to be running), and your drawing templates' parts lists pick them up. Always run without

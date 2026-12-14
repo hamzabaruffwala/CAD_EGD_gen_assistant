@@ -225,6 +225,21 @@ def cmd_print_slots(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_se_export(args: argparse.Namespace) -> int:
+    from .adapters.solidedge import session
+
+    res = session.export(Path(args.part), Path(args.stl) if args.stl else None, Path(args.step) if args.step else None)
+    print(json.dumps(res, indent=2))
+    return 0
+
+
+def cmd_se_inspect(args: argparse.Namespace) -> int:
+    from .adapters.solidedge import session
+
+    print(json.dumps(session.inspect(Path(args.part)), indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="cad-egd", description="CAD EGD Gen Assistant: engineering drawing sets from CAD models")
     ap.add_argument("--version", action="version", version=f"cad-egd-gen-assistant {__version__}")
@@ -303,6 +318,17 @@ def main(argv: list[str] | None = None) -> int:
     s = pr.add_parser("slots", help="list the template's filament slots")
     s.add_argument("--template")
     s.set_defaults(fn=cmd_print_slots)
+
+    se = sub.add_parser("se", help="Solid Edge in the background: export STL/STEP in mm, inspect a part").add_subparsers(
+        dest="se_cmd", required=True)
+    s = se.add_parser("export", help="export a .par/.asm/.psm to STL (always millimetres) and/or STEP; prints JSON")
+    s.add_argument("part")
+    s.add_argument("--stl", help="STL to write (its .log beside it says millimetres)")
+    s.add_argument("--step", help="STEP to write")
+    s.set_defaults(fn=cmd_se_export)
+    s = se.add_parser("inspect", help="features, named dimensions/variables and overall size of a part (JSON)")
+    s.add_argument("part")
+    s.set_defaults(fn=cmd_se_inspect)
 
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):  # Ø, ×, ° on a Windows console

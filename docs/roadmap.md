@@ -20,6 +20,8 @@ Each milestone ends with a tagged release and a test checklist that a tester run
 - More features as jobs need them: slots, text emboss/engrave, fillets, shells, sketch-based profiles
 
 ## M1: Solid Edge model data
+- Done: one-part export (STL in millimetres whatever the unit option, STEP) and inspect (features, named
+  dimensions, size) through a hidden instance of its own (`cad-egd se export | inspect`)
 - Read assemblies: occurrences, file paths, range boxes, include-in-BOM / reference flags, sub-assemblies
 - Set occurrence quantities for opposite-hand parts (the route that sticks in parts lists)
 - Per-project property mapping (which property your templates' parts lists read)

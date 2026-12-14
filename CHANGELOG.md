@@ -7,6 +7,12 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Solid Edge in the background:** `cad-egd se export PART --stl OUT [--step OUT]` and `cad-egd se inspect PART`
+  (`adapters/solidedge/session.py`). Each run starts its own hidden Solid Edge (`DispatchEx`, alerts off) and quits
+  it, so an open Solid Edge window is never touched. STL always comes out in **millimetres**: Solid Edge's own STL
+  unit option is left alone, the export is read back, scaled by the unit its log names and rewritten as binary,
+  and the log beside it is rewritten to say millimetres. `inspect` prints features, named dimensions (mm / degrees)
+  and the overall size as JSON. Needs the `solidedge` extra (pywin32).
 - **Concept sheet for customers:** `part draft` and `part drawing` also write `<stem>-concept.svg/.pdf`: the diagram and its
   overall sizes only, visible lines, a small title block ("PRELIMINARY CONCEPT FOR APPROVAL", material, scale, date) and
   no feature table, notes, CONFIRM list or `*` marks. The report gains the optional `files.concept_svg` and
