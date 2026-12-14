@@ -225,6 +225,37 @@ def cmd_print_slots(args: argparse.Namespace) -> int:
     return 0
 
 
+def _emit(res: dict, args: argparse.Namespace) -> None:
+    """Print the JSON, and with --result also keep it in a file (the Solv3D app reads that)."""
+    text = json.dumps(res, indent=2)
+    print(text)
+    if getattr(args, "result", None):
+        Path(args.result).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.result).write_text(text + "\n", encoding="utf-8")
+
+
+def cmd_print_settings(args: argparse.Namespace) -> int:
+    from .printprep import creality3mf as c3
+
+    process = {}
+    for kv in args.set or []:
+        k, sep, v = kv.partition("=")
+        if not sep:
+            raise c3.ProjectError(f"--set expects key=value, got {kv!r}")
+        process[k] = v
+    if process and not args.out:
+        raise c3.ProjectError("--set needs --out (a new file; the project is replaced only after approval)")
+    cfg = c3.project_settings(args.project)
+    keys = args.get or [k for k in c3.COMMON if k in cfg]
+    res: dict = {"project": str(Path(args.project).resolve()), "settings": {k: cfg.get(k) for k in keys}}
+    if process:
+        res["changed"] = c3.patch_settings(args.project, args.out, process)
+        res["out"] = str(Path(args.out).resolve())
+    res["ok"] = True
+    _emit(res, args)
+    return 0
+
+
 def cmd_se_export(args: argparse.Namespace) -> int:
     from .adapters.solidedge import session
 
@@ -237,9 +268,19 @@ def cmd_se_drawing(args: argparse.Namespace) -> int:
     from .adapters.solidedge import session
 
     res = session.drawing(Path(args.part), Path(args.dft), Path(args.pdf) if args.pdf else None,
-                          Path(args.template) if args.template else None, args.note or "")
-    print(json.dumps(res, indent=2))
+                          Path(args.template) if args.template else None, args.note or "", args.scale)
+    res["ok"] = True
+    _emit(res, args)
     return 0
+
+
+def cmd_se_edit(args: argparse.Namespace) -> int:
+    from .adapters.solidedge import session
+
+    res = session.edit(Path(args.part), session.load_ops(Path(args.ops)), Path(args.out),
+                       Path(args.stl) if args.stl else None)
+    _emit(res, args)
+    return 0 if res["ok"] else 3
 
 
 def cmd_se_inspect(args: argparse.Namespace) -> int:
@@ -324,6 +365,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--title")
     s.add_argument("--template", help="project_settings JSON to start from (default: the packaged SPARKX i7 template)")
     s.set_defaults(fn=cmd_print_project)
+    s = pr.add_parser("settings", help="show a project's process settings; with --set and --out, write a copy with them changed")
+    s.add_argument("project")
+    s.add_argument("--get", action="append", metavar="KEY", help="a setting to show (repeatable; default: the common ones)")
+    s.add_argument("--set", action="append", metavar="KEY=VALUE", help="a setting to change (repeatable)")
+    s.add_argument("--out", help="the changed copy (a new file, never the project itself)")
+    s.add_argument("--result", help="also write the JSON result to this file")
+    s.set_defaults(fn=cmd_print_settings)
     s = pr.add_parser("slots", help="list the template's filament slots")
     s.add_argument("--template")
     s.set_defaults(fn=cmd_print_slots)
@@ -342,7 +390,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--pdf", help="also export the sheet as PDF")
     s.add_argument("--template", help="draft template (default: Solid Edge's ISO Metric draft)")
     s.add_argument("--note", help="one more line for the note box")
+    s.add_argument("--scale", help="a fixed scale such as 2:1 or 1:2 (default: the largest standard scale that fits)")
+    s.add_argument("--result", help="also write the JSON result to this file")
     s.set_defaults(fn=cmd_se_drawing)
+    s = se.add_parser("edit", help="apply cad-egd/se-edit@1 ops (set_dimension, hole, cut_rect, pad_circle, pad_rect, "
+                                   "delete) to a copy of a part; exit 3 when an op failed")
+    s.add_argument("part")
+    s.add_argument("--ops", required=True, help="the ops JSON file")
+    s.add_argument("--out", required=True, help="the edited part (a new file, never the part itself)")
+    s.add_argument("--stl", help="also export the edited part as a mm STL")
+    s.add_argument("--result", help="also write the JSON result to this file")
+    s.set_defaults(fn=cmd_se_edit)
     s = se.add_parser("inspect", help="features, named dimensions/variables and overall size of a part (JSON)")
     s.add_argument("part")
     s.set_defaults(fn=cmd_se_inspect)

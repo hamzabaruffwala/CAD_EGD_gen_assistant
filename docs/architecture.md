@@ -26,8 +26,10 @@
      YAML files, tests/CI   COM via pywin32        subprocess under FreeCAD's COM via pywin32
                             (session.py: a hidden  own Python (worker.py)
                             instance per job for
-                            STL (mm)/STEP export
-                            and inspect)
+                            STL (mm)/STEP export,
+                            inspect, drawings and
+                            se-edit@1 edits on a
+                            copy)
                                   |
                       bridge/ (M4, optional): file-queue agent so a cloud AI session
                       can run jobs on the PC that has the CAD licence

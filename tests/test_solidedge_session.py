@@ -205,3 +205,74 @@ def test_a_drawing_is_made_to_fit_then_updated(tmp_path, draft_app):
     assert res["action"] == "updated"
     assert [x for a in draft_app for x in a.drafts][-1].updated
     assert all(a.quit for a in draft_app)
+
+
+class EditDoc(Doc):
+    """A part whose Linear_1 drives its width; Linear_2 is held by the part's rules; cuts do nothing."""
+
+    def __init__(self, path, unit):
+        super().__init__(path, unit)
+        self.vars = [Var("Linear_1", 0.025), Var("Linear_2", 0.040)]
+        doc = self
+
+        class Held(Var):
+            def __setattr__(self, k, v):
+                if k == "Value" and getattr(self, "Value", None) is not None:
+                    return                                    # Solid Edge keeps it
+                super().__setattr__(k, v)
+        self.vars[1] = Held("Linear_2", 0.040)
+        self.Variables = type("V", (), {"Query": lambda s, *a: Coll(doc.vars)})()
+
+        class Body:
+            Volume = 4.6e-6
+
+            def GetRange(self):
+                return (0, 0, 0), (doc.vars[0].Value, 0.00935, 0.0398)
+        self.Models = Coll([type("M", (), {"Body": Body()})()])
+        self.saved = False
+
+    def Save(self):
+        self.saved = True
+
+
+def test_edits_go_to_a_new_file_and_each_op_says_whether_it_took(tmp_path, monkeypatch, fake):
+    part = tmp_path / "stand.par"
+    part.write_bytes(b"original")
+    monkeypatch.setattr(Doc, "__new__", lambda cls, *a: object.__new__(EditDoc))
+    monkeypatch.setattr(session, "_extrude", lambda doc, op: (_ for _ in ()).throw(CadError("it didn't remove any material")))
+    with pytest.raises(CadError, match="new file"):
+        session.edit(part, [], part)
+    res = session.edit(part, [
+        {"op": "set_dimension", "name": "Linear_1", "value": 30},
+        {"op": "set_dimension", "name": "Linear_2", "value": 50},
+        {"op": "set_dimension", "name": "Linear_9", "value": 5},
+        {"op": "hole", "plane": "front", "x": 5, "y": 5, "diameter": 3},
+        {"op": "spin", "feature": "x"},
+    ], tmp_path / "ai" / "stand.par")
+    ok = [(o["ok"], o.get("result") or o.get("error")) for o in res["ops"]]
+    assert ok[0] == (True, "Linear_1 = 30")
+    assert not ok[1][0] and "kept Linear_2 at 40" in ok[1][1]
+    assert not ok[2][0] and "the part has Linear_1, Linear_2" in ok[2][1]
+    assert not ok[3][0] and "didn't remove" in ok[3][1]
+    assert not ok[4][0] and "unknown op 'spin'" in ok[4][1]
+    assert res["ok"] is False
+    assert (res["before"]["size_mm"][0], res["after"]["size_mm"][0]) == (25.0, 30.0)
+    assert res["dimensions"] == {"Linear_1": 30.0, "Linear_2": 40.0}
+    assert part.read_bytes() == b"original" and (tmp_path / "ai" / "stand.par").is_file()
+    assert all(a.quit for a in fake)
+
+
+def test_ops_file_needs_the_schema(tmp_path):
+    f = tmp_path / "ops.json"
+    f.write_text('{"ops": []}')
+    with pytest.raises(CadError, match="se-edit@1"):
+        session.load_ops(f)
+    f.write_text('{"schema": "cad-egd/se-edit@1", "ops": [{"op": "delete", "feature": "Cut_1"}]}')
+    assert session.load_ops(f) == [{"op": "delete", "feature": "Cut_1"}]
+
+
+def test_scale_text_is_read_both_ways():
+    assert session.parse_scale("2:1") == 2 and session.parse_scale("1:2") == 0.5 and session.parse_scale(1.5) == 1.5
+    assert session.parse_scale("") is None
+    with pytest.raises(CadError, match="scale must look like"):
+        session.parse_scale("big")

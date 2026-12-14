@@ -117,6 +117,47 @@ def apply_process(cfg: dict[str, Any], process: dict[str, Any]) -> None:
     cfg["different_settings_to_system"] = [";".join(sorted(process))] + [""] * n + [""]
 
 
+COMMON = ("layer_height", "initial_layer_print_height", "wall_loops", "top_shell_layers", "bottom_shell_layers",
+          "sparse_infill_density", "sparse_infill_pattern", "enable_support", "support_type", "support_threshold_angle",
+          "brim_type", "brim_width", "seam_position", "print_settings_id", "filament_settings_id")
+SETTINGS = "Metadata/project_settings.config"
+
+
+def project_settings(path: str | Path) -> dict[str, Any]:
+    """The process settings stored in a Creality Print project."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            return json.loads(z.read(SETTINGS))
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:
+        raise ProjectError(f"{path} isn't a readable Creality Print project: {exc}") from exc
+
+
+def patch_settings(src: str | Path, out: str | Path, process: dict[str, Any]) -> dict[str, Any]:
+    """Copy the project to `out` with `process` written into its settings; every other entry (objects,
+    plates, colours, part placement) is copied as it is. Returns {key: [old, new]}."""
+    import zipfile
+    src, out = Path(src).resolve(), Path(out).resolve()
+    if src == out:
+        raise ProjectError("--out must be a new file: the project itself is replaced only after approval")
+    cfg = project_settings(src)
+    before = {k: cfg.get(k) for k in process}
+    for k, v in process.items():
+        if k not in cfg:
+            raise ProjectError(f"unknown Creality setting '{k}'")
+        v = str(v)
+        cfg[k] = [v] * len(cfg[k]) if isinstance(cfg[k], list) else v
+    diff = cfg.get("different_settings_to_system")
+    if isinstance(diff, list) and diff:                # keep the keys already marked as changed
+        diff[0] = ";".join(sorted(set(filter(None, str(diff[0]).split(";"))) | set(process)))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            data = json.dumps(cfg, indent=4).encode("utf-8") if info.filename == SETTINGS else zin.read(info.filename)
+            zout.writestr(info, data)
+    return {k: [before[k], cfg[k]] for k in process}
+
+
 def _place(objects: list[PrintObject], cfg: dict[str, Any]) -> list[tuple[float, float]]:
     """Explicit positions, else a row across the bed centre, clear of the prime tower."""
     pts = [tuple(map(float, p.split("x"))) for p in cfg.get("printable_area", ["0x0", "260x0", "260x260", "0x260"])]

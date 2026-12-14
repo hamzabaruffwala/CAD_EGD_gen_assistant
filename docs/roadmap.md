@@ -29,7 +29,7 @@ Each milestone ends with a tagged release and a test checklist that a tester run
 
 ## M2: drawing builder
 - Started: one-part sheet from a part (`cad-egd se drawing`): folded front/top/right + isometric at a fitted standard
-  scale, title, size note; updating an existing drawing's views. Next: placed overall dimensions
+  scale, title, size note; updating an existing drawing's views; `--scale` and `--note`. Next: placed overall dimensions
 - Sheets from templates: assembly, exploded, section and part sheets
 - Scale choice from model size and sheet area; part sheets in bands and columns
 - Exploded-view fit using projected part outlines, kept clear of the BOM and notes block

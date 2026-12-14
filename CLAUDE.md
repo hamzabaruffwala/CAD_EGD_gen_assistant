@@ -31,6 +31,7 @@ FreeCAD runs in a subprocess under its own Python (`adapters/freecad/runtime.py`
 | `src/cad_egd/report.py` | `report.json` contract (`cad-egd/report@1`) |
 | `docs/` | architecture, roadmap, `part-spec.md`, `report-json.md`, `ai-modelling-playbook.md`, Solid Edge pitfalls |
 | `.claude/skills/draft-print-part/` | the AI-draft workflow |
+| `.claude/skills/edit-job-file/` | the AI-edit workflow (part / drawing / print project, on a copy) |
 
 ## Rules
 
@@ -64,6 +65,11 @@ claude -p "Draft the print part for the Solv3D job folder <JOB>. Follow the draf
   Approval always stays with the operator (`approval.required: true`).
 - **Allowed tools:** no WebFetch, no other shell commands, and nothing that can send data out or open a
   window. Creality Print's command-line slicing opens its GUI and never exits, so it must never be run.
+
+Edits of an existing job file (a part, drawing or print project) run the same way with the prompt
+"Change the job file described in <EDIT>/brief.md. Follow the edit-job-file skill.", `--add-dir` set to the job
+folder, and only `Read`, `Write`, `Edit`, `Glob`, `Grep` and the `cad-egd` Bash rule. Everything goes in `<EDIT>`
+(`<JOB>/ai/edits/<n>/`); the app replaces the original only when the operator chooses "Use this version".
 
 When working in this repo interactively and asked to draft a part, follow
 `.claude/skills/draft-print-part/SKILL.md`.

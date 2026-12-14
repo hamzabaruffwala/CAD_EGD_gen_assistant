@@ -19,6 +19,17 @@ All notable changes to this project are recorded here. The format follows
   note box with the scale, the overall size and the named model dimensions. When the `.dft` exists its views are
   updated to the part instead (`UpdateAll`). Placed dimensions are left to the person drawing: retrieving model
   dimensions through the API failed on ordered parts.
+- **`cad-egd se edit PART --ops OPS.json --out NEW [--stl NEW.stl]`:** applies `cad-egd/se-edit@1` ops to a copy of a
+  part (`set_dimension` with `lock`, `hole`, `cut_rect`, `pad_circle`, `pad_rect`, `delete`) and reports, for each op,
+  whether it took, plus size and volume before and after and the dimensions after. Synchronous parts keep their
+  dimensions in PMI (reached through Part.tlb type info); a dimension drives the geometry only when locked, and a value
+  Solid Edge keeps is reported as failed. Cuts and pads try both sides of the plane and keep the one that changes the
+  volume the right way. Exit 3 when an op failed.
+- **`cad-egd print settings PROJECT [--set K=V --out NEW]`:** shows or changes a Creality Print project's process
+  settings on a copy; every other entry is copied byte for byte.
+- `--result FILE` on `se edit`, `se drawing` and `print settings`; `--scale` on `se drawing`.
+- **`edit-job-file` skill:** the headless workflow for the Solv3D app's "Ask AI to change this": one target file, work
+  only in the edit's own folder, finish with `result.json` and `summary.md`.
 - **Concept sheet for customers:** `part draft` and `part drawing` also write `<stem>-concept.svg/.pdf`: the diagram and its
   overall sizes only, visible lines, a small title block ("PRELIMINARY CONCEPT FOR APPROVAL", material, scale, date) and
   no feature table, notes, CONFIRM list or `*` marks. The report gains the optional `files.concept_svg` and

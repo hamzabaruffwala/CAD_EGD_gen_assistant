@@ -133,3 +133,27 @@ def test_cli_print_project(tmp_path, capsys):
     assert main(["print", "project", str(out), str(tmp_path / "solo.stl"), "--set", "nope=1"]) == 1
     assert main(["print", "slots"]) == 0
     assert "slot 3: PETG" in capsys.readouterr().out
+
+
+def test_settings_are_changed_on_a_copy_and_everything_else_is_kept(tmp_path, capsys):
+    src = tmp_path / "tag.3mf"
+    c3.write_project(src, two_colour_project(), today="2026-12-09")
+    out = tmp_path / "ai" / "tag.3mf"
+    with pytest.raises(c3.ProjectError, match="new file"):
+        c3.patch_settings(src, src, {"wall_loops": "3"})
+    with pytest.raises(c3.ProjectError, match="unknown Creality setting 'walls'"):
+        c3.patch_settings(src, out, {"walls": "3"})
+    assert main(["print", "settings", str(src), "--set", "wall_loops=6", "--set", "sparse_infill_density=25%",
+                 "--out", str(out), "--result", str(tmp_path / "result.json")]) == 0
+    res = json.loads((tmp_path / "result.json").read_text())
+    assert res["changed"]["wall_loops"][1] in ("6", ["6"]) and res["ok"]
+    cfg = c3.project_settings(out)
+    assert cfg["wall_loops"] in ("6", ["6"]) and cfg["sparse_infill_density"] in ("25%", ["25%"])
+    assert {"sparse_infill_density", "wall_loops"} <= set(cfg["different_settings_to_system"][0].split(";"))
+    with zipfile.ZipFile(src) as a, zipfile.ZipFile(out) as b:
+        assert a.namelist() == b.namelist()
+        assert all(a.read(n) == b.read(n) for n in a.namelist() if n != c3.SETTINGS)
+    assert c3.project_settings(src)["wall_loops"] != cfg["wall_loops"]           # the original is untouched
+    capsys.readouterr()
+    assert main(["print", "settings", str(out), "--get", "wall_loops"]) == 0
+    assert '"wall_loops"' in capsys.readouterr().out

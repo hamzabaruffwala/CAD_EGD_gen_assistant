@@ -246,7 +246,24 @@ def _scale_text(s: float) -> str:
     return f"{s:g}:1" if s >= 1 else f"1:{1 / s:g}"
 
 
-def _layout(doc, link, area_w: float, area_h: float, gap: float = 0.025, size_mm=None):
+def parse_scale(s) -> float | None:
+    """'2:1' -> 2, '1:2' -> 0.5, 1.5 -> 1.5; None/'' -> None."""
+    if s in (None, ""):
+        return None
+    try:
+        if isinstance(s, str) and ":" in s:
+            a, b = s.split(":", 1)
+            v = float(a) / float(b)
+        else:
+            v = float(s)
+    except (ValueError, ZeroDivisionError):
+        raise CadError(f"scale must look like 2:1, 1:2 or 1.5, not {s!r}") from None
+    if v <= 0:
+        raise CadError("scale must be more than 0")
+    return v
+
+
+def _layout(doc, link, area_w: float, area_h: float, gap: float = 0.025, size_mm=None, fixed: float | None = None):
     """Front, top (folded up), right (folded right) and an isometric view at the largest standard
     scale that fits the area; the views are aligned on their folds."""
     dvs = doc.ActiveSheet.DrawingViews
@@ -261,7 +278,7 @@ def _layout(doc, link, area_w: float, area_h: float, gap: float = 0.025, size_mm
         fw, fh, th, rw = x, z, y, y
     g = gap + margin
     block = lambda s: ((fw + rw) * s * 1.45 + 3 * g, (fh + th) * s + 3 * g)               # noqa: E731  (iso ~ 0.45 more)
-    scale = next((s for s in SCALES if block(s)[0] <= area_w and block(s)[1] <= area_h), SCALES[-1])
+    scale = fixed or next((s for s in SCALES if block(s)[0] <= area_w and block(s)[1] <= area_h), SCALES[-1])
     for v in (front, top, right):
         if abs(v.ScaleFactor - scale) > 1e-9:
             v.ScaleFactor = scale
@@ -277,7 +294,7 @@ def _layout(doc, link, area_w: float, area_h: float, gap: float = 0.025, size_mm
 
 
 def drawing(part: Path, dft: Path, pdf: Path | None = None, template: Path | None = None,
-            note: str = "") -> dict:
+            note: str = "", scale: str | float | None = None) -> dict:
     """Make `dft` from `part` (front/top/right/iso views at a standard scale, title, a note with
     the overall size and the named dimensions) or, when `dft` exists, update its views to the part
     as it is now. Writes `pdf` too when given. Placed dimensions are left to the person drawing."""
@@ -306,7 +323,7 @@ def drawing(part: Path, dft: Path, pdf: Path | None = None, template: Path | Non
             sheet = doc.ActiveSheet
             w, h = sheet.SheetSetup.SheetWidth, sheet.SheetSetup.SheetHeight
             link = doc.ModelLinks.Add(str(part))
-            scale, _views = _layout(doc, link, w * 0.78, h * 0.82, size_mm=info.get("size_mm"))
+            scale, _views = _layout(doc, link, w * 0.78, h * 0.82, size_mm=info.get("size_mm"), fixed=parse_scale(scale))
             res["scale"] = _scale_text(scale)
             size = info.get("size_mm")
             lines = [f"{part.stem.upper()}   SCALE {_scale_text(scale)}   DIMENSIONS IN MM"]
@@ -344,4 +361,216 @@ def drawing(part: Path, dft: Path, pdf: Path | None = None, template: Path | Non
             res["pdf"] = str(pdf)
             res["written"].append(str(pdf))
     res["size_mm"] = info.get("size_mm")
+    return res
+
+
+# ---------------------------------------------------------------------------------------- edits --
+#
+# `cad-egd se edit` applies a small, fixed set of operations (`cad-egd/se-edit@1`) to a copy of a
+# part. It never writes over the part: the result goes to --out, and the app replaces the original
+# only after the operator approves. Each op is checked (the volume must change the right way); an op
+# that fails is reported and the rest still run, so the AI sees exactly what took.
+
+EDIT_SCHEMA = "cad-egd/se-edit@1"
+PLANES = {"top": 1, "right": 2, "front": 3}          # RefPlane_1 XY, RefPlane_2 YZ, RefPlane_3 XZ
+OPS = ("set_dimension", "hole", "cut_rect", "pad_circle", "pad_rect", "delete")
+
+
+def part_document(doc):
+    """`doc` with Part.tlb's type info: the synchronous-model PMI dimensions are invisible to late binding."""
+    if not hasattr(doc, "_oleobj_"):                   # not a COM object (tests)
+        return doc
+    try:
+        import pythoncom
+        import win32com.client
+        tlb = next(Path(p) / "Part.tlb" for p in _program_dirs() if (Path(p) / "Part.tlb").is_file())
+        a = pythoncom.LoadTypeLib(str(tlb)).GetLibAttr()
+        win32com.client.gencache.EnsureModule(str(a[0]), a[1], a[3], a[4])
+        return win32com.client.CastTo(doc, "PartDocument")
+    except Exception:  # noqa: BLE001 - fall back to what late binding can do
+        return doc
+
+
+def _program_dirs() -> list[str]:
+    import os
+    base = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Siemens"
+    return [str(p) for p in sorted(base.glob("Solid Edge */Program"), reverse=True)]
+
+
+def _body(doc) -> tuple[list[float], float]:
+    b = doc.Models.Item(1).Body
+    lo, hi = b.GetRange()
+    return [round((hi[i] - lo[i]) * 1000, 3) for i in range(3)], round(b.Volume * 1e9, 2)
+
+
+def _dims(doc) -> dict:
+    """Named dimensions: synchronous parts keep them in PMI; ordered parts in Variables."""
+    out = {}
+    try:
+        ds = part_document(doc).PMI.Dimensions
+        for i in range(1, ds.Count + 1):
+            d = ds.Item(i)
+            out[str(d.VariableTableName)] = d
+    except Exception:  # noqa: BLE001
+        pass
+    if not out:
+        try:
+            found = doc.Variables.Query("*", 0, 3, False)
+            for i in range(1, found.Count + 1):
+                v = found.Item(i)
+                out[str(v.DisplayName)] = v
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
+def _to_si(name: str, value: float) -> float:
+    return value * 3.141592653589793 / 180 if name.lower().startswith("angular") else value / 1000.0
+
+
+def _from_si(name: str, value: float) -> float:
+    return round(value * 180 / 3.141592653589793 if name.lower().startswith("angular") else value * 1000, 4)
+
+
+def _profile(doc, plane: str):
+    if plane not in PLANES:
+        raise CadError(f"plane must be one of {', '.join(PLANES)}, not {plane!r}")
+    ps = doc.ProfileSets.Add()
+    return ps.Profiles.Add(doc.RefPlanes.Item(PLANES[plane]))
+
+
+def _shape(prof, op: dict) -> None:
+    mm = 1 / 1000.0
+    x, y = float(op["x"]) * mm, float(op["y"]) * mm
+    if op["op"] in ("hole", "pad_circle"):
+        r = float(op["diameter"]) * mm / 2
+        if r <= 0:
+            raise CadError("diameter must be more than 0")
+        prof.Circles2d.AddByCenterRadius(x, y, r)
+    else:
+        w, h = float(op["width"]) * mm, float(op["height"]) * mm
+        if w <= 0 or h <= 0:
+            raise CadError("width and height must be more than 0")
+        ls = prof.Lines2d                                   # x, y is the rectangle's centre
+        pts = [(x - w / 2, y - h / 2), (x + w / 2, y - h / 2), (x + w / 2, y + h / 2), (x - w / 2, y + h / 2)]
+        lines = [ls.AddBy2Points(*pts[i], *pts[(i + 1) % 4]) for i in range(4)]
+        rel = prof.Relations2d
+        for i in range(4):
+            rel.AddKeypoint(lines[i], 1, lines[(i + 1) % 4], 0)
+    if prof.End(0) != 0:
+        raise CadError("Solid Edge didn't accept the sketch")
+
+
+def _extrude(doc, op: dict) -> str:
+    """Cut or pad; tries each side of the plane and keeps the one that changes the volume the right way."""
+    cut = op["op"] in ("hole", "cut_rect")
+    model = doc.Models.Item(1)
+    coll = model.ExtrudedCutouts if cut else model.ExtrudedProtrusions
+    depth = op.get("depth")
+    sides = {"front": [2], "back": [1]}.get(op.get("side", ""), [2, 1])
+    through = depth in (None, "through") and cut
+    if not through and (not depth or float(depth) <= 0):
+        raise CadError("depth (mm) is needed for a pad or a blind cut, and must be more than 0")
+    last = ""
+    for side in sides:
+        before = _body(doc)[1]
+        prof = _profile(doc, op["plane"])
+        _shape(prof, op)
+        try:
+            f = coll.AddThroughAll(prof, 1, side) if through else coll.AddFinite(prof, 1, side, float(depth) / 1000.0)
+        except Exception as exc:  # noqa: BLE001 - e.g. nothing to cut on this side: try the other
+            last = str(exc)[:120]
+            continue
+        after = _body(doc)[1]
+        if (after < before - 1e-3) if cut else (after > before + 1e-3):
+            return f.Name
+        try:
+            f.Delete()
+        except Exception:  # noqa: BLE001
+            pass
+    raise CadError("it didn't " + ("remove" if cut else "add") + " any material on either side of the plane: check x, y and the "
+                   "plane" + (f" (Solid Edge: {last})" if last else ""))
+
+
+def _apply(doc, op: dict) -> str:
+    kind = op.get("op")
+    if kind == "set_dimension":
+        dims = _dims(doc)
+        name = op.get("name", "")
+        if name not in dims:
+            raise CadError(f"no dimension named {name!r}; the part has {', '.join(dims) or 'none'}")
+        for keep in op.get("lock") or []:
+            if keep in dims:
+                try:
+                    dims[keep].Constraint = True
+                except Exception:  # noqa: BLE001
+                    pass
+        d = dims[name]
+        try:
+            d.Constraint = True               # a synchronous dimension drives the geometry only when locked
+        except Exception:  # noqa: BLE001
+            pass
+        want = _to_si(name, float(op["value"]))
+        was = d.Value
+        d.Value = want
+        now = _dims(doc)[name].Value
+        if abs(now - want) > 1e-7:
+            raise CadError(f"Solid Edge kept {name} at {_from_si(name, now):g} (from {_from_si(name, was):g}): other dimensions "
+                           "or the part's rules hold it; lock fewer dimensions or change another one")
+        return f"{name} = {op['value']:g}"
+    if kind in ("hole", "cut_rect", "pad_circle", "pad_rect"):
+        return _extrude(doc, op)
+    if kind == "delete":
+        fs = doc.DesignEdgebarFeatures
+        for i in range(1, fs.Count + 1):
+            f = fs.Item(i)
+            if f.Name == op.get("feature"):
+                f.Delete()
+                return f"deleted {op['feature']}"
+        raise CadError(f"no feature named {op.get('feature')!r}")
+    raise CadError(f"unknown op {kind!r}; use one of {', '.join(OPS)}")
+
+
+def load_ops(path: Path) -> list[dict]:
+    import json
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("schema") != EDIT_SCHEMA or not isinstance(data.get("ops"), list):
+        raise CadError(f"{path} isn't a {EDIT_SCHEMA} file (a schema field and an ops list)")
+    return data["ops"]
+
+
+def edit(part: Path, ops: list[dict], out: Path, stl: Path | None = None) -> dict:
+    """Apply `ops` to a copy of `part`, save it as `out` (never over `part`), optionally export a mm STL."""
+    part, out = Path(part).resolve(), Path(out).resolve()
+    if out == part:
+        raise CadError("--out must be a new file: the part itself is replaced only after approval")
+    if not part.is_file():
+        raise CadError(f"{part} not found")
+    res: dict = {"schema": EDIT_SCHEMA, "part": str(part), "out": str(out), "ops": []}
+    with tempfile.TemporaryDirectory(prefix="cad-egd-se-") as tmp, session() as app:
+        work = Path(tmp) / part.name
+        shutil.copy2(part, work)
+        doc = open_doc(app, work)
+        try:
+            res["before"] = dict(zip(("size_mm", "volume_mm3"), _body(doc), strict=True))
+            for op in ops:
+                try:
+                    res["ops"].append({"op": op, "ok": True, "result": _apply(doc, op)})
+                except Exception as exc:  # noqa: BLE001 - report it; the rest still run
+                    res["ops"].append({"op": op, "ok": False, "error": str(exc)[:300]})
+            res["after"] = dict(zip(("size_mm", "volume_mm3"), _body(doc), strict=True))
+            res["dimensions"] = {k: _from_si(k, v.Value) for k, v in _dims(doc).items()}
+            fs = doc.DesignEdgebarFeatures
+            res["features"] = [fs.Item(i).Name for i in range(1, fs.Count + 1)]
+            doc.Save()
+        finally:
+            try:
+                doc.Close(False)
+            except Exception:  # noqa: BLE001
+                pass
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(work, out)
+    res["ok"] = all(o["ok"] for o in res["ops"])
+    if stl is not None:
+        res["stl"] = export(out, stl)
     return res
