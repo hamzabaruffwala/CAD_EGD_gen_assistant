@@ -23,8 +23,10 @@ All notable changes to this project are recorded here. The format follows
   part (`set_dimension` with `lock`, `hole`, `cut_rect`, `pad_circle`, `pad_rect`, `delete`) and reports, for each op,
   whether it took, plus size and volume before and after and the dimensions after. Synchronous parts keep their
   dimensions in PMI (reached through Part.tlb type info); a dimension drives the geometry only when locked, and a value
-  Solid Edge keeps is reported as failed. Cuts and pads try both sides of the plane and keep the one that changes the
-  volume the right way. Exit 3 when an op failed.
+  Solid Edge keeps is reported as failed. A through cut is sketched on a parallel plane just outside the part and the
+  direction that removes the most is kept, because Solid Edge's through-all goes one way from its plane and a part can sit
+  on both sides of it (found when a thickened part kept half its hole). Blind cuts and pads try both sides of the plane
+  and keep the one that changes the volume the right way. Exit 3 when an op failed.
 - **`cad-egd print settings PROJECT [--set K=V --out NEW]`:** shows or changes a Creality Print project's process
   settings on a copy; every other entry is copied byte for byte.
 - `--result FILE` on `se edit`, `se drawing` and `print settings`; `--scale` on `se drawing`.

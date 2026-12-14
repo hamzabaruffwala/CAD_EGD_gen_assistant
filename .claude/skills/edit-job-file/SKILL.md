@@ -47,9 +47,10 @@ either uses it or discards it. The original file is never changed by you.
    - Planes: `front` is XZ (x → X, y → Z), `top` is XY (x → X, y → Y), `right` is YZ (x → Y, y → Z).
      - x and y are the centre of the circle or rectangle on that plane.
      - The part's own origin is used, so read the overall size first.
-   - A hole or cut with no `depth` goes through everything.
-   - `side` (`front` or `back`) picks the side of the plane. Without it, both sides are tried, and the one
-     that changes the material the right way is kept.
+   - A hole or cut with no `depth` goes through the whole part, on both sides of the plane. The result says how
+     much was removed: compare it with area × thickness.
+   - With a `depth`, the cut or pad starts on the plane itself. `side` (`front` or `back`) picks the side; without
+     it, both sides are tried, and the one that changes the material the right way is kept.
 4. Run `cad-egd se edit TARGET --ops EDIT/ops.json --out EDIT/<target name> --stl EDIT/<target stem>.stl --result EDIT/result.json`.
    - Exit 3 means some op failed. Read its `error`, then fix `ops.json` and run again.
    - Every run starts from the untouched target, so `ops.json` must hold the whole change.

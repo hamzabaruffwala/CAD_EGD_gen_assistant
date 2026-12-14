@@ -461,35 +461,98 @@ def _shape(prof, op: dict) -> None:
         raise CadError("Solid Edge didn't accept the sketch")
 
 
-def _extrude(doc, op: dict) -> str:
-    """Cut or pad; tries each side of the plane and keeps the one that changes the volume the right way."""
-    cut = op["op"] in ("hole", "cut_rect")
-    model = doc.Models.Item(1)
-    coll = model.ExtrudedCutouts if cut else model.ExtrudedProtrusions
-    depth = op.get("depth")
-    sides = {"front": [2], "back": [1]}.get(op.get("side", ""), [2, 1])
-    through = depth in (None, "through") and cut
-    if not through and (not depth or float(depth) <= 0):
-        raise CadError("depth (mm) is needed for a pad or a blind cut, and must be more than 0")
-    last = ""
-    for side in sides:
-        before = _body(doc)[1]
-        prof = _profile(doc, op["plane"])
-        _shape(prof, op)
+def _last_feature(doc) -> str:
+    fs = doc.DesignEdgebarFeatures
+    names = [fs.Item(i).Name for i in range(1, fs.Count + 1)]
+    return next((n for n in reversed(names) if not n.startswith("RefPlane")), "?")
+
+
+NORMAL_AXIS = {"top": 2, "right": 0, "front": 1}       # the axis each plane faces along (Z, X, Y)
+
+
+def _try_cut(doc, coll, plane, op: dict, side: int, depth: float | None):
+    """One cut or pad; returns (feature or None, volume change). A call that raises may still have cut."""
+    before = _body(doc)[1]
+    prof = doc.ProfileSets.Add().Profiles.Add(plane)
+    _shape(prof, op)
+    f = None
+    try:
+        f = coll.AddThroughAll(prof, 1, side) if depth is None else coll.AddFinite(prof, 1, side, depth)
+    except Exception:  # noqa: BLE001 - the volume decides
+        pass
+    return f, _body(doc)[1] - before
+
+
+def _undo(doc, f) -> None:
+    for x in (f,):
         try:
-            f = coll.AddThroughAll(prof, 1, side) if through else coll.AddFinite(prof, 1, side, float(depth) / 1000.0)
-        except Exception as exc:  # noqa: BLE001 - e.g. nothing to cut on this side: try the other
-            last = str(exc)[:120]
-            continue
-        after = _body(doc)[1]
-        if (after < before - 1e-3) if cut else (after > before + 1e-3):
-            return f.Name
-        try:
-            f.Delete()
+            if x is not None:
+                x.Delete()
         except Exception:  # noqa: BLE001
             pass
-    raise CadError("it didn't " + ("remove" if cut else "add") + " any material on either side of the plane: check x, y and the "
-                   "plane" + (f" (Solid Edge: {last})" if last else ""))
+
+
+def _through(doc, coll, op: dict) -> str:
+    """A cut through everything. Solid Edge's through-all goes one way from its sketch plane, and a part can
+    sit on both sides of that plane; so the sketch goes on a parallel plane just outside the part (each end,
+    each direction tried) and the cut that removes the most is kept."""
+    if op["plane"] not in PLANES:
+        raise CadError(f"plane must be one of {', '.join(PLANES)}, not {op['plane']!r}")
+    base = doc.RefPlanes.Item(PLANES[op["plane"]])
+    lo, hi = doc.Models.Item(1).Body.GetRange()
+    ax = NORMAL_AXIS[op["plane"]]
+    tries = []
+    for dist in (abs(lo[ax]) + 0.001, abs(hi[ax]) + 0.001):
+        for normal in (1, 2):
+            try:
+                pl = doc.RefPlanes.AddParallelByDistance(base, dist, normal)
+            except Exception:  # noqa: BLE001
+                continue
+            for side in (1, 2):
+                f, dv = _try_cut(doc, coll, pl, op, side, None)
+                if dv < -1e-3:
+                    tries.append((-dv, dist, normal, side))
+                    _undo(doc, f)
+                    break
+                _undo(doc, f)
+            _undo(doc, pl)
+    if not tries:
+        raise CadError("it didn't remove any material: check x, y and the plane")
+    removed, dist, normal, side = max(tries)
+    pl = doc.RefPlanes.AddParallelByDistance(base, dist, normal)
+    f, dv = _try_cut(doc, coll, pl, op, side, None)
+    if dv > -1e-3:
+        raise CadError("Solid Edge didn't make the cut again after trying it")
+    return f"{f.Name if f is not None else _last_feature(doc)} through everything ({-dv:.1f} mm³ removed)"
+
+
+def _last_feature(doc) -> str:
+    fs = doc.DesignEdgebarFeatures
+    names = [fs.Item(i).Name for i in range(1, fs.Count + 1)]
+    return next((n for n in reversed(names) if not n.startswith("RefPlane")), "?")
+
+
+def _extrude(doc, op: dict) -> str:
+    """Cut or pad. A through cut goes through the whole part (see _through). A blind cut or pad starts on the
+    plane itself; each side is tried and the first that changes the volume the right way is kept."""
+    cut = op["op"] in ("hole", "cut_rect")
+    model = doc.Models.Item(1)
+    depth = op.get("depth")
+    if depth in (None, "through") and cut:
+        return _through(doc, model.ExtrudedCutouts, op)
+    if not depth or float(depth) <= 0:
+        raise CadError("depth (mm) is needed for a pad or a blind cut, and must be more than 0")
+    if op["plane"] not in PLANES:
+        raise CadError(f"plane must be one of {', '.join(PLANES)}, not {op['plane']!r}")
+    coll = model.ExtrudedCutouts if cut else model.ExtrudedProtrusions
+    plane = doc.RefPlanes.Item(PLANES[op["plane"]])
+    for side in {"front": [2], "back": [1]}.get(op.get("side", ""), [2, 1]):
+        f, dv = _try_cut(doc, coll, plane, op, side, float(depth) / 1000.0)
+        if (dv < -1e-3) if cut else (dv > 1e-3):
+            return f.Name if f is not None else _last_feature(doc)
+        _undo(doc, f)
+    raise CadError("it didn't " + ("remove" if cut else "add") + " any material on either side of the plane: check x, y, "
+                   "the plane and the side")
 
 
 def _apply(doc, op: dict) -> str:
