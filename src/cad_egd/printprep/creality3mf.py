@@ -161,29 +161,58 @@ def patch_settings(src: str | Path, out: str | Path, process: dict[str, Any], re
 
 
 def _place(objects: list[PrintObject], cfg: dict[str, Any]) -> list[tuple[float, float]]:
-    """Explicit positions, else a row across the bed centre, clear of the prime tower."""
+    """Explicit positions, else rows that wrap: left to right, rows stacked from the front of the bed, the
+    whole block centred, nothing on the prime tower area. A ProjectError says how many fit if they don't."""
     pts = [tuple(map(float, p.split("x"))) for p in cfg.get("printable_area", ["0x0", "260x0", "260x260", "0x260"])]
     bx1, by1 = max(p[0] for p in pts), max(p[1] for p in pts)
     sizes = []
     for o in objects:
         lo, hi = _bounds(o)
         sizes.append((hi[0] - lo[0], hi[1] - lo[1]))
-    gap = 10.0
-    total = sum(w for w, _ in sizes) + gap * (len(sizes) - 1)
-    x = bx1 / 2 - total / 2
-    out = []
-    for o, (w, d) in zip(objects, sizes, strict=True):
-        if o.position is not None:
-            out.append(o.position)
-        else:
-            out.append((round(x + w / 2, 3), round(by1 / 2 - 10, 3)))
+    gap, margin = 10.0, 5.0
+    tx, ty, th = PRIME_TOWER
+
+    def clear(px: float, py: float, w: float, d: float) -> bool:
+        inside = px - w / 2 >= 0 and px + w / 2 <= bx1 and py - d / 2 >= 0 and py + d / 2 <= by1
+        return inside and not (abs(px - tx) < w / 2 + th and abs(py - ty) < d / 2 + th)
+
+    # shelf packing of the auto-placed objects in a frame at the origin, then the block is centred
+    auto = [i for i, o in enumerate(objects) if o.position is None]
+    spots: dict[int, tuple[float, float]] = {}
+    width = bx1 - 2 * margin
+    x = y = row_d = 0.0
+    for i in auto:
+        w, d = sizes[i]
+        if w > width or d > by1 - 2 * margin:
+            raise ProjectError(f"'{objects[i].name}' ({w:.0f} x {d:.0f} mm) does not fit on the {bx1:.0f} x {by1:.0f} bed")
+        if x and x + w > width:
+            x, y, row_d = 0.0, y + row_d + gap, 0.0
+        spots[i] = (x + w / 2, y + d / 2)
         x += w + gap
-        px, py = out[-1]
-        if px - w / 2 < 0 or px + w / 2 > bx1 or py - d / 2 < 0 or py + d / 2 > by1:
-            raise ProjectError(f"'{o.name}' ({w:.0f} x {d:.0f} mm) does not fit on the {bx1:.0f} x {by1:.0f} bed there")
-        tx, ty, th = PRIME_TOWER
+        row_d = max(row_d, d)
+    if auto:
+        bw = max(spots[i][0] + sizes[i][0] / 2 for i in auto)
+        bd = max(spots[i][1] + sizes[i][1] / 2 for i in auto)
+        ox = (bx1 - bw) / 2
+        oy = max(margin, min((by1 - bd) / 2 - 10, by1 - margin - bd))   # a little to the front, as before
+        # rows that reach the prime tower: start the block lower if there is room, else it can't fit
+        for start in (oy, margin):
+            if all(clear(ox + spots[i][0], start + spots[i][1], *sizes[i]) for i in auto):
+                oy = start
+                break
+        spots = {i: (round(ox + sx, 3), round(oy + sy, 3)) for i, (sx, sy) in spots.items()}
+    out = []
+    for i, (o, (w, d)) in enumerate(zip(objects, sizes, strict=True)):
+        px, py = o.position if o.position is not None else spots[i]
+        out.append((px, py))
+        if not (px - w / 2 >= 0 and px + w / 2 <= bx1 and py - d / 2 >= 0 and py + d / 2 <= by1):
+            fit = sum(1 for k in auto if k in spots and clear(*spots[k], *sizes[k]))
+            more = f"; {fit} of {len(auto)} fit on one plate, use fewer copies" if o.position is None else " there"
+            raise ProjectError(f"'{o.name}' ({w:.0f} x {d:.0f} mm) does not fit on the {bx1:.0f} x {by1:.0f} bed{more}")
         if abs(px - tx) < w / 2 + th and abs(py - ty) < d / 2 + th:
-            raise ProjectError(f"'{o.name}' overlaps the prime tower area at ({tx:g}, {ty:g})")
+            fit = sum(1 for k in auto if clear(*spots[k], *sizes[k]))
+            more = f"; {fit} of {len(auto)} fit on one plate, use fewer copies" if o.position is None else ""
+            raise ProjectError(f"'{o.name}' overlaps the prime tower area at ({tx:g}, {ty:g}){more}")
     return out
 
 

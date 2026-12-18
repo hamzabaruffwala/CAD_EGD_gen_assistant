@@ -11,7 +11,7 @@
     cad-egd part draft   SPEC --out DIR          all of the above + Creality project + report.json (AI drafts)
     cad-egd part handoff --out DIR --reason ...  report.json for a run that leaves the part to a person
     cad-egd part validate-report report.json     check a report against the cad-egd/report@1 contract
-    cad-egd print project OUT.3mf A.stl@1+B.stl@4 C.stl [--set key=value]   Creality Print project
+    cad-egd print project OUT.3mf A.stl@1+B.stl@4 C.stl [--flat] [--copies N] [--set key=value]   Creality Print project
     cad-egd print slots                          the template's filament slots
 
 ``props`` is a dry run unless ``--apply`` is given, so nothing in your CAD files changes by accident.
@@ -200,6 +200,22 @@ def _object_arg(text: str):
     return c3.PrintObject(name or parts[0].name, parts)
 
 
+def _lay_flat(obj):
+    """Turn an object (all its parts together) a quarter turn so its thinnest side is its height: a flat
+    part exported standing on its edge (common from Solid Edge) then lies on its largest face."""
+    from .printprep import creality3mf as c3
+    from .printprep.stl import Mesh
+
+    bs = [p.mesh.bounds() for p in obj.parts]
+    ext = [max(b[1][i] for b in bs) - min(b[0][i] for b in bs) for i in range(3)]
+    axis = min(range(3), key=lambda i: (ext[i], -i))          # ties keep Z
+    if axis == 2:
+        return obj
+    turn = (lambda x, y, z: (-z, y, x)) if axis == 0 else (lambda x, y, z: (x, -z, y))   # proper rotations
+    return c3.PrintObject(obj.name, [c3.Part(Mesh([turn(*v) for v in p.mesh.vertices], list(p.mesh.faces)), p.extruder, p.name)
+                                     for p in obj.parts], obj.position)
+
+
 def cmd_print_project(args: argparse.Namespace) -> int:
     from .printprep import creality3mf as c3
 
@@ -209,7 +225,14 @@ def cmd_print_project(args: argparse.Namespace) -> int:
         if not sep:
             raise c3.ProjectError(f"--set expects key=value, got {kv!r}")
         process[k] = v
-    proj = c3.Project([_object_arg(o) for o in args.objects], process=process, title=args.title or "")
+    objs = [_object_arg(o) for o in args.objects]
+    if args.flat:
+        objs = [_lay_flat(o) for o in objs]
+    if (args.copies or 1) < 1:
+        raise c3.ProjectError("--copies must be 1 or more")
+    objs = [c3.PrintObject(o.name if args.copies in (None, 1) else f"{o.name} {n + 1}", o.parts)
+            for n in range(args.copies or 1) for o in objs]
+    proj = c3.Project(objs, process=process, title=args.title or "")
     c3.write_project(args.out, proj, args.template)
     print(f"wrote {args.out}: {len(proj.objects)} object(s), {sum(len(o.parts) for o in proj.objects)} part(s)")
     return 0
@@ -362,6 +385,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("objects", nargs="+", metavar="[NAME=]STL[@SLOT][+STL@SLOT...]",
                    help="one object per argument; join parts of one object with + (e.g. base.stl@4+letters.stl@1)")
     s.add_argument("--set", action="append", metavar="KEY=VALUE", help="process setting override (repeatable)")
+    s.add_argument("--flat", action="store_true",
+                   help="lay each object on its largest side (thinnest dimension up), e.g. a flat part exported standing up")
+    s.add_argument("--copies", type=int, metavar="N",
+                   help="put N of each object on the plate (laid out in rows that wrap; an error says how many fit)")
     s.add_argument("--title")
     s.add_argument("--template", help="project_settings JSON to start from (default: the packaged SPARKX i7 template)")
     s.set_defaults(fn=cmd_print_project)
