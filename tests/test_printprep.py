@@ -133,3 +133,75 @@ def test_cli_print_project(tmp_path, capsys):
     assert main(["print", "project", str(out), str(tmp_path / "solo.stl"), "--set", "nope=1"]) == 1
     assert main(["print", "slots"]) == 0
     assert "slot 3: PETG" in capsys.readouterr().out
+
+
+def test_settings_are_changed_on_a_copy_and_everything_else_is_kept(tmp_path, capsys):
+    src = tmp_path / "tag.3mf"
+    c3.write_project(src, two_colour_project(), today="2026-12-09")
+    out = tmp_path / "ai" / "tag.3mf"
+    with pytest.raises(c3.ProjectError, match="new file"):
+        c3.patch_settings(src, src, {"wall_loops": "3"})
+    with pytest.raises(c3.ProjectError, match="unknown Creality setting 'walls'"):
+        c3.patch_settings(src, out, {"walls": "3"})
+    assert main(["print", "settings", str(src), "--set", "wall_loops=6", "--set", "sparse_infill_density=25%",
+                 "--out", str(out), "--result", str(tmp_path / "result.json")]) == 0
+    res = json.loads((tmp_path / "result.json").read_text())
+    assert res["changed"]["wall_loops"][1] in ("6", ["6"]) and res["ok"]
+    cfg = c3.project_settings(out)
+    assert cfg["wall_loops"] in ("6", ["6"]) and cfg["sparse_infill_density"] in ("25%", ["25%"])
+    assert {"sparse_infill_density", "wall_loops"} <= set(cfg["different_settings_to_system"][0].split(";"))
+    with zipfile.ZipFile(src) as a, zipfile.ZipFile(out) as b:
+        assert a.namelist() == b.namelist()
+        assert all(a.read(n) == b.read(n) for n in a.namelist() if n != c3.SETTINGS)
+    assert c3.project_settings(src)["wall_loops"] != cfg["wall_loops"]           # the original is untouched
+    capsys.readouterr()
+    assert main(["print", "settings", str(out), "--get", "wall_loops"]) == 0
+    assert '"wall_loops"' in capsys.readouterr().out
+
+
+def test_settings_can_replace_the_project_when_asked(tmp_path):
+    src = tmp_path / "tag.3mf"
+    c3.write_project(src, two_colour_project(), today="2026-12-09")
+    assert main(["print", "settings", str(src), "--set", "wall_loops=6", "--out", str(src), "--replace"]) == 0
+    assert c3.project_settings(src)["wall_loops"] in ("6", ["6"])
+    assert not (tmp_path / "tag.3mf.part").exists()
+
+
+def test_cli_copies_wrap_into_rows(tmp_path, capsys):
+    """20 pins (24 x 18 mm) don't fit in one row of a 260 mm bed: they wrap into rows, all on the bed, clear of the tower."""
+    write_ascii_stl(tmp_path / "pin.stl", box(24, 18, 3))
+    out = tmp_path / "pins.3mf"
+    assert main(["print", "project", str(out), f"Pin={tmp_path / 'pin.stl'}@1", "--copies", "20"]) == 0
+    assert "20 object(s), 20 part(s)" in capsys.readouterr().out
+    cfg = c3.load_template()
+    objs = [c3.PrintObject(f"Pin {i}", [c3.Part(read_stl(tmp_path / "pin.stl"), 1)]) for i in range(20)]
+    pts = c3._place(objs, cfg)
+    assert len({round(y) for _, y in pts}) > 1                       # more than one row
+    for x, y in pts:
+        assert 12 <= x <= 248 and 9 <= y <= 251
+    for i, (x1, y1) in enumerate(pts):                               # no overlaps
+        for x2, y2 in pts[i + 1:]:
+            assert abs(x1 - x2) >= 24 or abs(y1 - y2) >= 18
+
+
+def test_copies_that_cannot_fit_say_how_many_do(tmp_path):
+    write_ascii_stl(tmp_path / "big.stl", box(60, 60, 3))
+    objs = [c3.PrintObject(f"B{i}", [c3.Part(read_stl(tmp_path / "big.stl"), 1)]) for i in range(30)]
+    with pytest.raises(c3.ProjectError, match=r"fit on one plate, use fewer copies"):
+        c3._place(objs, c3.load_template())
+
+
+def test_cli_flat_lays_an_upright_part_down(tmp_path, capsys):
+    """A 24 x 3 x 18 mm pin exported standing up is laid on its face: 3 mm tall."""
+    write_ascii_stl(tmp_path / "pin.stl", box(24, 3, 18))
+    out = tmp_path / "pins.3mf"
+    assert main(["print", "project", str(out), f"{tmp_path / 'pin.stl'}@1", "--flat", "--copies", "2"]) == 0
+    from cad_egd.printprep.stl import Mesh
+    with zipfile.ZipFile(out) as z:
+        objs = [n for n in z.namelist() if n.startswith("3D/Objects/")]
+        root = ET.fromstring(z.read(objs[0]))
+    ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+    zs = [float(v.get("z")) for v in root.iterfind(".//m:vertex", ns)]
+    ys = [float(v.get("y")) for v in root.iterfind(".//m:vertex", ns)]
+    assert round(max(zs) - min(zs), 3) == 3.0 and round(max(ys) - min(ys), 3) == 18.0
+    assert Mesh is not None

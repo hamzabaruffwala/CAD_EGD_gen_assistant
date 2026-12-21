@@ -11,7 +11,7 @@
     cad-egd part draft   SPEC --out DIR          all of the above + Creality project + report.json (AI drafts)
     cad-egd part handoff --out DIR --reason ...  report.json for a run that leaves the part to a person
     cad-egd part validate-report report.json     check a report against the cad-egd/report@1 contract
-    cad-egd print project OUT.3mf A.stl@1+B.stl@4 C.stl [--set key=value]   Creality Print project
+    cad-egd print project OUT.3mf A.stl@1+B.stl@4 C.stl [--flat] [--copies N] [--set key=value]   Creality Print project
     cad-egd print slots                          the template's filament slots
 
 ``props`` is a dry run unless ``--apply`` is given, so nothing in your CAD files changes by accident.
@@ -200,6 +200,22 @@ def _object_arg(text: str):
     return c3.PrintObject(name or parts[0].name, parts)
 
 
+def _lay_flat(obj):
+    """Turn an object (all its parts together) a quarter turn so its thinnest side is its height: a flat
+    part exported standing on its edge (common from Solid Edge) then lies on its largest face."""
+    from .printprep import creality3mf as c3
+    from .printprep.stl import Mesh
+
+    bs = [p.mesh.bounds() for p in obj.parts]
+    ext = [max(b[1][i] for b in bs) - min(b[0][i] for b in bs) for i in range(3)]
+    axis = min(range(3), key=lambda i: (ext[i], -i))          # ties keep Z
+    if axis == 2:
+        return obj
+    turn = (lambda x, y, z: (-z, y, x)) if axis == 0 else (lambda x, y, z: (x, -z, y))   # proper rotations
+    return c3.PrintObject(obj.name, [c3.Part(Mesh([turn(*v) for v in p.mesh.vertices], list(p.mesh.faces)), p.extruder, p.name)
+                                     for p in obj.parts], obj.position)
+
+
 def cmd_print_project(args: argparse.Namespace) -> int:
     from .printprep import creality3mf as c3
 
@@ -209,7 +225,14 @@ def cmd_print_project(args: argparse.Namespace) -> int:
         if not sep:
             raise c3.ProjectError(f"--set expects key=value, got {kv!r}")
         process[k] = v
-    proj = c3.Project([_object_arg(o) for o in args.objects], process=process, title=args.title or "")
+    objs = [_object_arg(o) for o in args.objects]
+    if args.flat:
+        objs = [_lay_flat(o) for o in objs]
+    if (args.copies or 1) < 1:
+        raise c3.ProjectError("--copies must be 1 or more")
+    objs = [c3.PrintObject(o.name if args.copies in (None, 1) else f"{o.name} {n + 1}", o.parts)
+            for n in range(args.copies or 1) for o in objs]
+    proj = c3.Project(objs, process=process, title=args.title or "")
     c3.write_project(args.out, proj, args.template)
     print(f"wrote {args.out}: {len(proj.objects)} object(s), {sum(len(o.parts) for o in proj.objects)} part(s)")
     return 0
@@ -222,6 +245,71 @@ def cmd_print_slots(args: argparse.Namespace) -> int:
     print(f"{cfg.get('printer_settings_id')} / {cfg.get('print_settings_id')}")
     for s in c3.slots(cfg):
         print(f"  slot {s['slot']}: {s['type']:<5} {s['colour']}  {s['preset']}")
+    return 0
+
+
+def _emit(res: dict, args: argparse.Namespace) -> None:
+    """Print the JSON, and with --result also keep it in a file (the Solv3D app reads that)."""
+    text = json.dumps(res, indent=2)
+    print(text)
+    if getattr(args, "result", None):
+        Path(args.result).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.result).write_text(text + "\n", encoding="utf-8")
+
+
+def cmd_print_settings(args: argparse.Namespace) -> int:
+    from .printprep import creality3mf as c3
+
+    process = {}
+    for kv in args.set or []:
+        k, sep, v = kv.partition("=")
+        if not sep:
+            raise c3.ProjectError(f"--set expects key=value, got {kv!r}")
+        process[k] = v
+    if process and not args.out:
+        raise c3.ProjectError("--set needs --out (a new file, or the project itself with --replace)")
+    cfg = c3.project_settings(args.project)
+    keys = args.get or [k for k in c3.COMMON if k in cfg]
+    res: dict = {"project": str(Path(args.project).resolve()), "settings": {k: cfg.get(k) for k in keys}}
+    if process:
+        res["changed"] = c3.patch_settings(args.project, args.out, process, args.replace)
+        res["out"] = str(Path(args.out).resolve())
+    res["ok"] = True
+    _emit(res, args)
+    return 0
+
+
+def cmd_se_export(args: argparse.Namespace) -> int:
+    from .adapters.solidedge import session
+
+    res = session.export(Path(args.part), Path(args.stl) if args.stl else None, Path(args.step) if args.step else None)
+    print(json.dumps(res, indent=2))
+    return 0
+
+
+def cmd_se_drawing(args: argparse.Namespace) -> int:
+    from .adapters.solidedge import session
+
+    res = session.drawing(Path(args.part), Path(args.dft), Path(args.pdf) if args.pdf else None,
+                          Path(args.template) if args.template else None, args.note or "", args.scale)
+    res["ok"] = True
+    _emit(res, args)
+    return 0
+
+
+def cmd_se_edit(args: argparse.Namespace) -> int:
+    from .adapters.solidedge import session
+
+    res = session.edit(Path(args.part), session.load_ops(Path(args.ops)), Path(args.out),
+                       Path(args.stl) if args.stl else None, args.replace)
+    _emit(res, args)
+    return 0 if res["ok"] else 3
+
+
+def cmd_se_inspect(args: argparse.Namespace) -> int:
+    from .adapters.solidedge import session
+
+    print(json.dumps(session.inspect(Path(args.part)), indent=2))
     return 0
 
 
@@ -297,12 +385,54 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("objects", nargs="+", metavar="[NAME=]STL[@SLOT][+STL@SLOT...]",
                    help="one object per argument; join parts of one object with + (e.g. base.stl@4+letters.stl@1)")
     s.add_argument("--set", action="append", metavar="KEY=VALUE", help="process setting override (repeatable)")
+    s.add_argument("--flat", action="store_true",
+                   help="lay each object on its largest side (thinnest dimension up), e.g. a flat part exported standing up")
+    s.add_argument("--copies", type=int, metavar="N",
+                   help="put N of each object on the plate (laid out in rows that wrap; an error says how many fit)")
     s.add_argument("--title")
     s.add_argument("--template", help="project_settings JSON to start from (default: the packaged SPARKX i7 template)")
     s.set_defaults(fn=cmd_print_project)
+    s = pr.add_parser("settings", help="show a project's process settings; with --set and --out, write a copy with them changed")
+    s.add_argument("project")
+    s.add_argument("--get", action="append", metavar="KEY", help="a setting to show (repeatable; default: the common ones)")
+    s.add_argument("--set", action="append", metavar="KEY=VALUE", help="a setting to change (repeatable)")
+    s.add_argument("--out", help="the changed copy (a new file, or the project itself with --replace)")
+    s.add_argument("--replace", action="store_true", help="allow --out to be the project itself (the caller keeps the backup)")
+    s.add_argument("--result", help="also write the JSON result to this file")
+    s.set_defaults(fn=cmd_print_settings)
     s = pr.add_parser("slots", help="list the template's filament slots")
     s.add_argument("--template")
     s.set_defaults(fn=cmd_print_slots)
+
+    se = sub.add_parser("se", help="Solid Edge in the background: export STL/STEP in mm, inspect a part").add_subparsers(
+        dest="se_cmd", required=True)
+    s = se.add_parser("export", help="export a .par/.asm/.psm to STL (always millimetres) and/or STEP; prints JSON")
+    s.add_argument("part")
+    s.add_argument("--stl", help="STL to write (its .log beside it says millimetres)")
+    s.add_argument("--step", help="STEP to write")
+    s.set_defaults(fn=cmd_se_export)
+    s = se.add_parser("drawing", help="make a .dft from a part (views, scale, title, size note) or update an existing one; "
+                                      "optional PDF")
+    s.add_argument("part")
+    s.add_argument("--dft", required=True, help="drawing to make, or to update when it exists")
+    s.add_argument("--pdf", help="also export the sheet as PDF")
+    s.add_argument("--template", help="draft template (default: Solid Edge's ISO Metric draft)")
+    s.add_argument("--note", help="one more line for the note box")
+    s.add_argument("--scale", help="a fixed scale such as 2:1 or 1:2 (default: the largest standard scale that fits)")
+    s.add_argument("--result", help="also write the JSON result to this file")
+    s.set_defaults(fn=cmd_se_drawing)
+    s = se.add_parser("edit", help="apply cad-egd/se-edit@1 ops (set_dimension, hole, cut_rect, pad_circle, pad_rect, "
+                                   "delete) to a copy of a part; exit 3 when an op failed")
+    s.add_argument("part")
+    s.add_argument("--ops", required=True, help="the ops JSON file")
+    s.add_argument("--out", required=True, help="the edited part (a new file, or the part itself with --replace)")
+    s.add_argument("--stl", help="also export the edited part as a mm STL")
+    s.add_argument("--replace", action="store_true", help="allow --out to be the part itself (the caller keeps the backup)")
+    s.add_argument("--result", help="also write the JSON result to this file")
+    s.set_defaults(fn=cmd_se_edit)
+    s = se.add_parser("inspect", help="features, named dimensions/variables and overall size of a part (JSON)")
+    s.add_argument("part")
+    s.set_defaults(fn=cmd_se_inspect)
 
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):  # Ø, ×, ° on a Windows console

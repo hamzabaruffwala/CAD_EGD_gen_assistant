@@ -70,6 +70,15 @@ it, and the floor slab is left out because it is a reference part.
 
 ## Using it with Solid Edge
 
+Export or inspect a single part with a hidden Solid Edge of its own (your open Solid Edge window is not touched):
+
+```console
+$ cad-egd se export stand.par --stl stand.stl --step stand.step   # STL always in millimetres; prints JSON
+$ cad-egd se inspect stand.par                                     # features, named dimensions, overall size
+$ cad-egd se drawing stand.par --dft stand.dft --pdf stand.pdf     # views + scale + size note; updates an existing .dft
+$ cad-egd se edit stand.par --ops ops.json --out new/stand.par --stl new/stand.stl   # cad-egd/se-edit@1 ops, on a copy
+```
+
 Set `cad: solidedge` and point `models:` at the folder holding your `.par`/`.asm` files. `cad-egd props` then
 writes each part's title and material text through Solid Edge's file-properties component (Solid Edge itself
 does not need to be running), and your drawing templates' parts lists pick them up. Always run without
@@ -123,6 +132,14 @@ approved automatically: the report always says `approval.required: true`.
 `cad-egd print project OUT.3mf "Tag=base.stl@4+letters.stl@1"` writes a ready-to-open **Creality Print 7.3**
 project from STL files. Each object's parts go on their own extruder (CFS slot), with process overrides on top
 of a packaged SPARKX i7 template. `cad-egd print slots` lists the template's slots.
+`cad-egd print settings PROJECT.3mf` shows a project's process settings; with `--set KEY=VALUE --out NEW.3mf` it writes
+a copy with them changed and everything else (objects, colours, placement) kept.
+
+`se edit`, `se drawing` and `print settings` take `--result FILE` to keep their JSON. The
+[`edit-job-file`](.claude/skills/edit-job-file/SKILL.md) skill uses them to change a job's part, drawing or project as
+asked, always on a copy for the operator to approve. The [`job-assistant`](.claude/skills/job-assistant/SKILL.md) skill is
+the app's per-job conversation: the job folder is its working directory and it changes files in place (`--replace`),
+with the app keeping every previous copy.
 
 ## Safety principles
 

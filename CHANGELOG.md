@@ -7,6 +7,36 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Solid Edge in the background:** `cad-egd se export PART --stl OUT [--step OUT]` and `cad-egd se inspect PART`
+  (`adapters/solidedge/session.py`). Each run starts its own hidden Solid Edge (`DispatchEx`, alerts off) and quits
+  it, so an open Solid Edge window is never touched. STL always comes out in **millimetres**: Solid Edge's own STL
+  unit option is left alone, the export is read back, scaled by the unit its log names and rewritten as binary,
+  and the log beside it is rewritten to say millimetres. `inspect` prints features, named dimensions (mm / degrees)
+  and the overall size as JSON. Needs the `solidedge` extra (pywin32).
+- **`cad-egd se drawing PART --dft OUT [--pdf OUT]`:** makes a Solid Edge drawing from a part on the ISO Metric draft
+  template: front, top and right views folded from the front plus an isometric view, at the largest standard scale that
+  fits (a view's range carries a fixed margin that does not scale, so the fit uses the part's real size), the title, and a
+  note box with the scale, the overall size and the named model dimensions. When the `.dft` exists its views are
+  updated to the part instead (`UpdateAll`). Placed dimensions are left to the person drawing: retrieving model
+  dimensions through the API failed on ordered parts.
+- **`cad-egd se edit PART --ops OPS.json --out NEW [--stl NEW.stl]`:** applies `cad-egd/se-edit@1` ops to a copy of a
+  part (`set_dimension` with `lock`, `hole`, `cut_rect`, `pad_circle`, `pad_rect`, `delete`) and reports, for each op,
+  whether it took, plus size and volume before and after and the dimensions after. Synchronous parts keep their
+  dimensions in PMI (reached through Part.tlb type info); a dimension drives the geometry only when locked, and a value
+  Solid Edge keeps is reported as failed. A through cut is sketched on a parallel plane just outside the part and the
+  direction that removes the most is kept, because Solid Edge's through-all goes one way from its plane and a part can sit
+  on both sides of it (found when a thickened part kept half its hole). Blind cuts and pads try both sides of the plane
+  and keep the one that changes the volume the right way. Exit 3 when an op failed.
+- **`cad-egd print settings PROJECT [--set K=V --out NEW]`:** shows or changes a Creality Print project's process
+  settings on a copy; every other entry is copied byte for byte.
+- `--result FILE` on `se edit`, `se drawing` and `print settings`; `--scale` on `se drawing`.
+- **Fixed:** `se drawing` failed after any `se edit` had run on the machine ("no attribute 'AddPartView'"): reaching a
+  synchronous part's PMI generated win32com wrappers for Part.tlb, and from then on drawings came back part-typed. PMI
+  is now fetched with a plain property-get by dispatch id, and no wrappers are generated.
+- **`job-assistant` skill** and `--replace` on `se edit` / `print settings`: the Solv3D app's per-job conversation works
+  in the job folder like a repo (answers questions, changes and makes files in place); the app keeps the backups.
+- **`edit-job-file` skill:** the headless workflow for the Solv3D app's "Ask AI to change this": one target file, work
+  only in the edit's own folder, finish with `result.json` and `summary.md`.
 - **Concept sheet for customers:** `part draft` and `part drawing` also write `<stem>-concept.svg/.pdf`: the diagram and its
   overall sizes only, visible lines, a small title block ("PRELIMINARY CONCEPT FOR APPROVAL", material, scale, date) and
   no feature table, notes, CONFIRM list or `*` marks. The report gains the optional `files.concept_svg` and

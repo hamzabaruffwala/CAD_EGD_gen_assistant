@@ -117,30 +117,102 @@ def apply_process(cfg: dict[str, Any], process: dict[str, Any]) -> None:
     cfg["different_settings_to_system"] = [";".join(sorted(process))] + [""] * n + [""]
 
 
+COMMON = ("layer_height", "initial_layer_print_height", "wall_loops", "top_shell_layers", "bottom_shell_layers",
+          "sparse_infill_density", "sparse_infill_pattern", "enable_support", "support_type", "support_threshold_angle",
+          "brim_type", "brim_width", "seam_position", "print_settings_id", "filament_settings_id")
+SETTINGS = "Metadata/project_settings.config"
+
+
+def project_settings(path: str | Path) -> dict[str, Any]:
+    """The process settings stored in a Creality Print project."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            return json.loads(z.read(SETTINGS))
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:
+        raise ProjectError(f"{path} isn't a readable Creality Print project: {exc}") from exc
+
+
+def patch_settings(src: str | Path, out: str | Path, process: dict[str, Any], replace: bool = False) -> dict[str, Any]:
+    """Copy the project to `out` with `process` written into its settings; every other entry (objects,
+    plates, colours, part placement) is copied as it is. Returns {key: [old, new]}."""
+    import zipfile
+    src, out = Path(src).resolve(), Path(out).resolve()
+    if src == out and not replace:
+        raise ProjectError("--out must be a new file (or pass --replace when the caller keeps a backup)")
+    cfg = project_settings(src)
+    before = {k: cfg.get(k) for k in process}
+    for k, v in process.items():
+        if k not in cfg:
+            raise ProjectError(f"unknown Creality setting '{k}'")
+        v = str(v)
+        cfg[k] = [v] * len(cfg[k]) if isinstance(cfg[k], list) else v
+    diff = cfg.get("different_settings_to_system")
+    if isinstance(diff, list) and diff:                # keep the keys already marked as changed
+        diff[0] = ";".join(sorted(set(filter(None, str(diff[0]).split(";"))) | set(process)))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".part")
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            data = json.dumps(cfg, indent=4).encode("utf-8") if info.filename == SETTINGS else zin.read(info.filename)
+            zout.writestr(info, data)
+    tmp.replace(out)
+    return {k: [before[k], cfg[k]] for k in process}
+
+
 def _place(objects: list[PrintObject], cfg: dict[str, Any]) -> list[tuple[float, float]]:
-    """Explicit positions, else a row across the bed centre, clear of the prime tower."""
+    """Explicit positions, else rows that wrap: left to right, rows stacked from the front of the bed, the
+    whole block centred, nothing on the prime tower area. A ProjectError says how many fit if they don't."""
     pts = [tuple(map(float, p.split("x"))) for p in cfg.get("printable_area", ["0x0", "260x0", "260x260", "0x260"])]
     bx1, by1 = max(p[0] for p in pts), max(p[1] for p in pts)
     sizes = []
     for o in objects:
         lo, hi = _bounds(o)
         sizes.append((hi[0] - lo[0], hi[1] - lo[1]))
-    gap = 10.0
-    total = sum(w for w, _ in sizes) + gap * (len(sizes) - 1)
-    x = bx1 / 2 - total / 2
-    out = []
-    for o, (w, d) in zip(objects, sizes, strict=True):
-        if o.position is not None:
-            out.append(o.position)
-        else:
-            out.append((round(x + w / 2, 3), round(by1 / 2 - 10, 3)))
+    gap, margin = 10.0, 5.0
+    tx, ty, th = PRIME_TOWER
+
+    def clear(px: float, py: float, w: float, d: float) -> bool:
+        inside = px - w / 2 >= 0 and px + w / 2 <= bx1 and py - d / 2 >= 0 and py + d / 2 <= by1
+        return inside and not (abs(px - tx) < w / 2 + th and abs(py - ty) < d / 2 + th)
+
+    # shelf packing of the auto-placed objects in a frame at the origin, then the block is centred
+    auto = [i for i, o in enumerate(objects) if o.position is None]
+    spots: dict[int, tuple[float, float]] = {}
+    width = bx1 - 2 * margin
+    x = y = row_d = 0.0
+    for i in auto:
+        w, d = sizes[i]
+        if w > width or d > by1 - 2 * margin:
+            raise ProjectError(f"'{objects[i].name}' ({w:.0f} x {d:.0f} mm) does not fit on the {bx1:.0f} x {by1:.0f} bed")
+        if x and x + w > width:
+            x, y, row_d = 0.0, y + row_d + gap, 0.0
+        spots[i] = (x + w / 2, y + d / 2)
         x += w + gap
-        px, py = out[-1]
-        if px - w / 2 < 0 or px + w / 2 > bx1 or py - d / 2 < 0 or py + d / 2 > by1:
-            raise ProjectError(f"'{o.name}' ({w:.0f} x {d:.0f} mm) does not fit on the {bx1:.0f} x {by1:.0f} bed there")
-        tx, ty, th = PRIME_TOWER
+        row_d = max(row_d, d)
+    if auto:
+        bw = max(spots[i][0] + sizes[i][0] / 2 for i in auto)
+        bd = max(spots[i][1] + sizes[i][1] / 2 for i in auto)
+        ox = (bx1 - bw) / 2
+        oy = max(margin, min((by1 - bd) / 2 - 10, by1 - margin - bd))   # a little to the front, as before
+        # rows that reach the prime tower: start the block lower if there is room, else it can't fit
+        for start in (oy, margin):
+            if all(clear(ox + spots[i][0], start + spots[i][1], *sizes[i]) for i in auto):
+                oy = start
+                break
+        spots = {i: (round(ox + sx, 3), round(oy + sy, 3)) for i, (sx, sy) in spots.items()}
+    out = []
+    for i, (o, (w, d)) in enumerate(zip(objects, sizes, strict=True)):
+        px, py = o.position if o.position is not None else spots[i]
+        out.append((px, py))
+        if not (px - w / 2 >= 0 and px + w / 2 <= bx1 and py - d / 2 >= 0 and py + d / 2 <= by1):
+            fit = sum(1 for k in auto if k in spots and clear(*spots[k], *sizes[k]))
+            more = f"; {fit} of {len(auto)} fit on one plate, use fewer copies" if o.position is None else " there"
+            raise ProjectError(f"'{o.name}' ({w:.0f} x {d:.0f} mm) does not fit on the {bx1:.0f} x {by1:.0f} bed{more}")
         if abs(px - tx) < w / 2 + th and abs(py - ty) < d / 2 + th:
-            raise ProjectError(f"'{o.name}' overlaps the prime tower area at ({tx:g}, {ty:g})")
+            fit = sum(1 for k in auto if clear(*spots[k], *sizes[k]))
+            more = f"; {fit} of {len(auto)} fit on one plate, use fewer copies" if o.position is None else ""
+            raise ProjectError(f"'{o.name}' overlaps the prime tower area at ({tx:g}, {ty:g}){more}")
     return out
 
 
