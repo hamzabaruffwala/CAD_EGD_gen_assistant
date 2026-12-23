@@ -17,6 +17,9 @@ def sample(tmp_path: Path) -> Path:
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 PLATE = EXAMPLES / "print-parts" / "reader-adapter-plate.yaml"
 SPACER = EXAMPLES / "print-parts" / "round-spacer.yaml"
+TEARDROP = EXAMPLES / "print-parts" / "teardrop-pin.yaml"
+CLIP = EXAMPLES / "print-parts" / "strap-clip.yaml"
+KNOB = EXAMPLES / "print-parts" / "turned-knob.yaml"
 
 
 def pytest_collection_modifyitems(config, items):

@@ -12,6 +12,8 @@
      drawing/ (M2)  layout, scale choice, dimension rules, parts lists, hand-edit preservation
      review/  (M3)  rendered-sheet checks, drawing-vs-report comparison
      core/partspec  part spec: base + features, every dim read / derived / assumed (print parts)
+     core/outline   plain sketch geometry: paths of lines and arcs, slots, patterns, mirror images, edge picking
+                    (shared by the part spec, the FreeCAD worker and Solid Edge edits)
      partgen/       spec -> solid (freecad_build: STEP + STL + FCStd; check = re-measure vs spec)
      drawing/       techdraw_part: single-part sheets: engineering (views, dims, feature table, CONFIRM, title block) + customer concept (diagram, overall sizes, small title block)
                     sheet: plain SVG + PDF writer (no dependencies)
@@ -83,10 +85,26 @@ the standard library and FreeCAD only. Its ops:
 The interpreter comes from `CAD_EGD_FREECAD_PYTHON`, or else from the newest `Program Files\FreeCAD*`.
 Tests that need FreeCAD carry the `freecad` marker and are skipped when it is missing, so CI stays green.
 
+## Solid Edge sessions and edits (adapters/solidedge/session.py)
+
+Every command starts its own hidden Solid Edge (`DispatchEx`) and quits it. `open_doc` opens a file and then takes
+the document from `app.Documents` by its full name, checking that its model is loaded: `Documents.Open` can return a
+stub without the document's members, which once made `se inspect` report a part with no features. A stub is closed
+and the file opened again.
+
+`se edit` (`cad-egd/se-edit@1`) works on a copy. Each shape op becomes an outline (`core/outline.py`) drawn on a
+profile whose frame is read back from Solid Edge (`Convert2DCoordinate`), so offset planes that Solid Edge orients the
+other way still put the shape where it was asked; an offset plane is located by its root point. Each op is checked
+by the change in volume (a countersink against the cone's volume, a body mirror by its feature, bounds and faces),
+and a failed op is reported while the rest still run. Patterns and per-shape mirror copies are separate features.
+A whole-body mirror (`MirrorParts`) has to be the last op: Solid Edge adds no feature to a body after one, so later
+ops are refused with that reason. Countersinks are cones revolved about the hole axis, because Solid Edge's own
+countersink hole (`Holes.AddSync` with hole data) failed on these synchronous parts.
+
 ## Print-part pipeline
 
 ```
-part spec (YAML/JSON) --parse_spec--> PartSpec (dims with provenance, resolved params, warnings)
+part spec (YAML/JSON) --parse_spec--> PartSpec (dims with provenance, resolved params, outlines, warnings)
       |                                  |
       | plan() (numbers only)            | assumptions(), expected_bbox(), expected_holes()
       v                                  v
@@ -94,6 +112,12 @@ FreeCAD worker build ------> STEP --> worker measure --> compare() --> CheckResu
                               |
                               +-----> worker project --> make_sheet() --> Canvas --> SVG + PDF
 ```
+
+The worker builds in stages: holes, pockets, slots, cut-outs, bosses and pads are gathered and applied together
+(adds first, then cuts); a fillet, chamfer or mirror acts on the part built so far, in spec order, and a mirror that
+keeps the original applies every cut made so far on both sides. Edge selectors run in the worker through
+`core/outline.py`, loaded by its file path (plain standard library, so the "FreeCAD + stdlib only" rule holds).
+Bounding boxes are measured with `optimalBoundingBox`, because `BoundBox` is loose around revolved and filleted faces.
 
 The drawing is laid out in Python from the projected polylines and the spec, so its content (dimensions,
 feature table, CONFIRM list, title block) is tested without FreeCAD. The sheet size is A3, or A2 when the

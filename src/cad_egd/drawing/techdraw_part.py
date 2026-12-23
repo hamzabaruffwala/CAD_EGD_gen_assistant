@@ -27,6 +27,7 @@ from typing import Any
 
 from ..adapters.freecad import runtime
 from ..config.project import OUTPUT_PROFILES
+from ..core import outline as O
 from ..core.partspec import Feature, Param, PartSpec
 from .sheet import CENTRE, HIDDEN, THICK, THIN, Canvas, Style, text_width
 
@@ -87,6 +88,11 @@ def feature_rows(spec: PartSpec) -> list[TableRow]:
 def _half_extents(f: Feature) -> tuple[float, float]:
     if f.type == "pocket":
         return f.p("width") / 2, f.p("length") / 2
+    if f.type in ("slot", "cutout", "pad"):
+        (x0, y0), (x1, y1) = O.bbox(f.outlines()[0])
+        return (x1 - x0) / 2, (y1 - y0) / 2
+    if f.type in ("fillet", "chamfer", "mirror"):
+        return 0.0, 0.0
     r = f.p("diameter") / 2
     if "countersink" in f.sub:
         r = f.sub["countersink"]["diameter"].value / 2
@@ -117,8 +123,25 @@ def describe(f: Feature) -> str:
         if "corner_radius" in f.params:
             s += f" R{_ptext(f.params['corner_radius'])}"
         s += " THRU" if f.thru else f" × {_ptext(f.params['depth'])} deep"
-    else:
+    elif f.type == "boss":
         s = f"{q}boss Ø{_ptext(f.params['diameter'])} × {_ptext(f.params['height'])} high"
+    elif f.type == "slot":
+        s = f"{q}slot {_ptext(f.params['length'])} × {_ptext(f.params['width'])}"
+        if f.p("angle"):
+            s += f" at {fmt(f.p('angle'))}°"
+        s += " THRU" if f.thru else f" × {_ptext(f.params['depth'])} deep"
+    elif f.type == "cutout":
+        s = f"{q}cutout (outline on the plan)" + (" THRU" if f.thru else f" × {_ptext(f.params['depth'])} deep")
+    elif f.type == "pad":
+        s = f"{q}raised pad (outline on the plan) × {_ptext(f.params['height'])} high"
+    elif f.type in ("fillet", "chamfer"):
+        size = f"R{_ptext(f.params['radius'])}" if f.type == "fillet" else f"{_ptext(f.params['size'])} × 45°"
+        return f"{f.type} {size} on {_edges_text(f.edges)}" + (f" ({f.note})" if f.note else "")
+    else:  # mirror
+        plane = "YZ plane (left-right)" if f.plane == "yz" else "XZ plane (front-back)"
+        at = f" at {_ptext(f.params['offset'])}" if "offset" in f.params and f.p("offset") else ""
+        return (f"{'mirrored' if f.keep else 'flipped'} about the {plane}{at}"
+                + (" (symmetric part)" if f.keep else "") + (f" ({f.note})" if f.note else ""))
     s += face
     if f.thread:
         s += f" - {f.thread}"
@@ -137,6 +160,26 @@ def describe(f: Feature) -> str:
     elif n > 1 and not kind:
         s += " at " + ", ".join(f"({fmt(x)}, {fmt(y)})" for x, y in f.positions[:6]) + (" ..." if n > 6 else "")
     return s + (f" ({f.note})" if f.note else "")
+
+
+def _edges_text(sel: dict) -> str:
+    where = sel.get("where", "all")
+    parts = [{"all": "all edges", "top": "top edges", "bottom": "bottom edges", "vertical": "vertical edges",
+              "horizontal": "horizontal edges"}[where]]
+    if "axis" in sel:
+        parts.append(f"along {sel['axis'].upper()}")
+    if "at" in sel:
+        k, v = next(iter(sel["at"].items()))
+        parts.append(f"at {k.upper()}{fmt(float(v))}")
+    if "near" in sel:
+        parts.append("near (" + ", ".join(fmt(float(c)) for c in sel["near"]) + ")")
+    if "within" in sel:
+        parts.append("in the marked region")
+    if sel.get("kind") == "line":
+        parts.append("(straight)")
+    elif sel.get("kind") == "curve":
+        parts.append("(curved)")
+    return " ".join(parts)
 
 
 def wrap(text: str, width: float, size: float) -> list[str]:
@@ -430,16 +473,22 @@ def _pattern_centres(f: Feature) -> list[tuple[float, float]]:
 def _overall_texts(spec: PartSpec | None, measure: dict[str, Any] | None, views: dict[str, Any]) -> tuple[str, str, str]:
     if spec:
         b = spec.base
+        (lo, hi) = spec.expected_bbox()
         if b.type == "plate":
             w, dd = _ptext(b.params["width"]), _ptext(b.params["depth"])
-        else:
+        elif b.type == "cylinder":
             w = dd = "Ø" + _ptext(b.params["diameter"])
-        (lo, hi) = spec.expected_bbox()
-        h_param = b.params["thickness" if b.type == "plate" else "height"]
+        else:  # an outline or a turned profile: overall sizes come from the shape
+            star = "" if _plain.get() or not any(p.needs_confirm for _, p in b.all_params()) else "*"
+            w, dd = fmt(hi[0] - lo[0]) + star, fmt(hi[1] - lo[1]) + star
+        if b.type == "revolve":
+            star = "" if _plain.get() or not any(p.needs_confirm for _, p in b.all_params()) else "*"
+            return w, dd, fmt(hi[2] - lo[2]) + star
+        h_param = b.params["thickness" if b.type in ("plate", "profile") else "height"]
         if abs((hi[2] - lo[2]) - h_param.value) < 1e-9:
             htxt = _ptext(h_param)
         else:  # bosses add to the height
-            bosses = [f for f in spec.features if f.type == "boss"]
+            bosses = [f for f in spec.features if f.type in ("boss", "pad")]
             star = h_param.needs_confirm or any(f.params["height"].needs_confirm for f in bosses)
             htxt = fmt(hi[2] - lo[2]) + ("*" if star and not _plain.get() else "")
         return w, dd, htxt

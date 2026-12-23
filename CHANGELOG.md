@@ -7,6 +7,29 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Comprehensive Solid Edge edits** (`cad-egd/se-edit@1` gains ops and optional fields only):
+  - `hole` takes `countersink: {diameter, angle, face, inward}` (a cone revolved about the hole axis; Solid Edge's own
+    countersink hole failed on synchronous parts) or `counterbore: {diameter, depth, face, inward}`;
+  - `cut_slot` / `pad_slot`, `cut_profile` / `pad_profile` (any outline of lines and `{via, to}` arcs), an `angle` on
+    rectangles, `offset` to move the sketch plane along its normal, and `symmetric` for pads and blind cuts;
+  - `revolve_cut` / `revolve_pad` (an outline turned about an axis line);
+  - `fillet` / `chamfer` with edge selectors (`where`, `axis`, `at`, `near`, `within`, `kind`);
+  - `pattern` (linear, grid, circle) and `mirror` (x, y, xy) copies on any hole, cut or pad;
+  - `mirror` (whole body, about a plane; must be the last op, since Solid Edge adds no features to a body after a
+    mirror: later ops are refused with that reason) and `save_mirrored` (the opposite-hand part, written next to
+    `--out` and listed under `files`);
+  - `se inspect` and the edit's before/after report `bounds_mm`.
+  Sketch points are mapped through the profile's own frame, so offset planes that Solid Edge orients the other way
+  still put shapes where they were asked.
+- **Part spec shapes** (`cad-egd/partspec@1` gains optional fields only): `profile` base (any outline, extruded) and
+  `revolve` base ([r, z] profile about Z); features `slot`, `cutout`, `pad`, `fillet`, `chamfer` and `mirror`. Fillets,
+  chamfers and mirrors act on the part built so far, in order; a mirror keeps every earlier cut on both sides. New
+  examples: teardrop pin, strap clip, turned knob. `core/outline.py` holds the shared sketch geometry.
+- The AI-modelling playbook lists which tool makes which shape, and the `edit-job-file`, `job-assistant` and
+  `draft-print-part` skills carry the full op reference, so drafts and edits try outlines, slots, revolves, fillets
+  and mirrors before handing a part off, and say plainly what still can't be done (reshaping an STL, editing a part
+  that already holds a body mirror).
+
 - **Solid Edge in the background:** `cad-egd se export PART --stl OUT [--step OUT]` and `cad-egd se inspect PART`
   (`adapters/solidedge/session.py`). Each run starts its own hidden Solid Edge (`DispatchEx`, alerts off) and quits
   it, so an open Solid Edge window is never touched. STL always comes out in **millimetres**: Solid Edge's own STL
@@ -74,3 +97,9 @@ All notable changes to this project are recorded here. The format follows
 - Documentation: architecture, roadmap, Solid Edge API pitfalls.
 - Community and security files: contributing guide, code of conduct, security policy, support page, issue and
   discussion forms, pull request template, code owners and Dependabot configuration.
+
+### Fixed
+- **Solid Edge could open a stub document:** `Documents.Open` sometimes returned an object without the document's
+  members, so `se inspect` reported no features and edits found nothing to work on. `open_doc` now takes the document
+  from `app.Documents` by its full name, checks its model is loaded and reopens it otherwise.
+- FreeCAD measurements use `optimalBoundingBox`: `BoundBox` was loose around revolved faces (a 30 mm knob measured 32.6).

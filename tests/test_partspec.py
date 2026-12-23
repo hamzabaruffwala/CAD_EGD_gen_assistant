@@ -4,7 +4,7 @@ import pytest
 import yaml
 
 from cad_egd.core.partspec import SpecError, eval_expr, load_spec, parse_spec
-from conftest import PLATE, SPACER
+from conftest import CLIP, KNOB, PLATE, SPACER, TEARDROP
 
 
 def minimal(**over):
@@ -80,7 +80,7 @@ def test_inline_dims_count_as_assumptions():
     (lambda r: r["dims"].update(w={"expr": "d.__class__", "prov": "derived"}), "only arithmetic"),
     (lambda r: r["base"].update(width="w * 0 + missing"), "unknown dim"),
     (lambda r: r["features"][0].update(diameter="7"), "uses no dims"),
-    (lambda r: r["features"][0].update(type="slot"), "type must be one of"),
+    (lambda r: r["features"][0].update(type="spring"), "type must be one of"),
     (lambda r: r["features"][0].update(colour="red"), "unknown keys"),
     (lambda r: r["features"][0]["pattern"].update(dx="w"), "breaks out of the base"),
     (lambda r: r["features"][0].update(countersink={"diameter": "hole"}), "larger than the hole"),
@@ -127,3 +127,101 @@ def test_yaml_errors_name_the_file(tmp_path):
     f.write_text(yaml.safe_dump(minimal(units="cm")), encoding="utf-8")
     with pytest.raises(SpecError, match="bad.yaml: units"):
         load_spec(f)
+
+
+# ---- outline and revolve bases, slots, cutouts, pads, fillets, chamfers, mirrors
+
+def test_new_examples_load_with_their_shapes():
+    tear = load_spec(TEARDROP)
+    assert tear.base.type == "profile" and tear.base.height == 4
+    assert tear.expected_bbox() == ((pytest.approx(-10), pytest.approx(-10), 0.0), (pytest.approx(10), 28, 4))
+    assert "base.outline" in next(a for a in tear.assumptions() if a["name"] == "tip")["used_by"]
+    fil = next(f for f in tear.features if f.type == "fillet")
+    assert fil.positions == [] and fil.edges == {"where": "top", "kind": "line"}
+    clip = load_spec(CLIP)
+    (lo, hi) = clip.expected_bbox()
+    assert (lo[0], hi[0], hi[2]) == (-20, 20, 9)                   # base 3 + gusset pad 6
+    plan = clip.plan()
+    slot = next(f for f in plan["features"] if f["type"] == "slot")
+    assert slot["outlines"][0][0][0] == "line" and slot["thru"]
+    mirror = next(f for f in plan["features"] if f["type"] == "mirror")
+    assert (mirror["plane"], mirror["keep"]) == ("yz", True)
+    knob = load_spec(KNOB)
+    assert knob.base.type == "revolve" and knob.plan()["base"]["height"] == pytest.approx(12, abs=1e-3)
+    assert knob.expected_bbox()[1][0] == pytest.approx(15)
+
+
+def _profile(**over):
+    raw = minimal()
+    raw["base"] = {"type": "profile", "thickness": "t", "outline": [["-w", 0], ["w", 0], [0, "d"]]}
+    raw["features"] = []
+    raw.update(over)
+    return raw
+
+
+def test_mirror_grows_the_box_and_copies_holes():
+    raw = _profile()
+    raw["features"] = [{"id": "h", "type": "hole", "diameter": "hole", "depth": "thru", "at": ["w / 2", "d / 4"]},
+                       {"id": "m", "type": "mirror", "plane": "xz"}]
+    s = parse_spec(raw)
+    assert s.expected_bbox()[0][1] == pytest.approx(-30)            # the triangle mirrored below y = 0
+    holes = s.expected_holes()
+    assert [(h["x"], h["y"]) for h in holes] == [(20, 7.5), (20, -7.5)] and holes[1]["feature"] == "h (mirrored)"
+    raw["features"][1]["keep"] = False
+    s = parse_spec(raw)
+    assert [(h["x"], h["y"]) for h in s.expected_holes()] == [(20, -7.5)]
+    assert s.expected_bbox()[1][1] == pytest.approx(0)
+
+
+def test_pads_and_slots_on_a_plate():
+    raw = minimal()
+    raw["features"] = [
+        {"id": "s", "type": "slot", "length": "d / 2", "width": "hole", "depth": "thru", "angle": 30},
+        {"id": "p", "type": "pad", "height": "t", "outline": [[0, 0], ["hole", 0], [0, "hole"]], "from": "bottom"},
+        {"id": "c", "type": "cutout", "depth": "t / 2", "outline": [["-hole", "-hole"], ["hole", "-hole"], [0, "hole"]],
+         "at": [["w / 4", 0], ["-w / 4", 0]]},
+        {"id": "f", "type": "fillet", "radius": "hole / 4", "edges": "vertical"},
+    ]
+    s = parse_spec(raw)
+    assert s.expected_bbox()[0][2] == -4                             # a pad under the plate
+    c = next(f for f in s.features if f.id == "c")
+    assert len(c.outlines()) == 2 and O_bbox_x(c.outlines()[0]) == pytest.approx(10)
+    assert next(f for f in s.features if f.id == "f").edges == {"where": "vertical"}
+
+
+def O_bbox_x(segs):
+    from cad_egd.core import outline as O
+    (x0, _), (x1, _) = O.bbox(segs)
+    return (x0 + x1) / 2
+
+
+@pytest.mark.parametrize("change, msg", [
+    (lambda r: r["base"].update(outline=[[-5, 0], ["w", 0], [0, "d"]]), "bare number"),
+    (lambda r: r["base"].update(outline=[["w", 0], ["w", 0], [0, "d"]]), "same point twice"),
+    (lambda r: r["base"].pop("thickness"), "missing"),
+    (lambda r: r.update(base={"type": "revolve", "profile": [["-w", 0], ["w", 0], ["w", "t"]]}), "r >= 0"),
+    (lambda r: r.update(base={"type": "revolve", "profile": [[0, "t"], ["w", "t"], ["w", "d"]]}), "lowest z"),
+    (lambda r: r.update(base={"type": "revolve", "profile": [[0, 0], ["w", 0], ["w", "t"]], "angle": 400}), "angle"),
+    (lambda r: r["features"].append({"type": "fillet", "radius": "t", "edges": {"where": "sides"}}), "where must be"),
+    (lambda r: r["features"].append({"type": "fillet", "radius": "t", "edges": "top", "at": [0, 0]}), "unknown keys"),
+    (lambda r: r["features"].append({"type": "mirror", "plane": "xy"}), "yz"),
+    (lambda r: r["features"].append({"type": "mirror", "plane": "yz", "keep": "yes"}), "keep is"),
+    (lambda r: r["features"].append({"type": "slot", "length": "hole", "width": "t", "depth": "thru"}), "at least its width"),
+    (lambda r: r["features"].append({"type": "cutout", "depth": "t", "outline": [[0, 0], ["w", 0], [0, "d"]]}),
+     "use depth: thru"),
+])
+def test_new_spec_errors(change, msg):
+    raw = _profile()
+    change(raw)
+    with pytest.raises(SpecError, match=msg):
+        parse_spec(raw)
+
+
+def test_slots_and_cutouts_must_stay_inside_a_plate():
+    raw = minimal()
+    raw["features"] = [{"type": "slot", "length": "d", "width": "hole", "depth": "thru", "at": ["w / 2", 0]}]
+    with pytest.raises(SpecError, match="breaks out"):
+        parse_spec(raw)
+    raw["features"] = [{"type": "pad", "height": "t", "outline": [[0, 0], ["hole", 0], [0, "hole"]], "at": ["w * 3", 0]}]
+    with pytest.raises(SpecError, match="doesn't touch"):
+        parse_spec(raw)

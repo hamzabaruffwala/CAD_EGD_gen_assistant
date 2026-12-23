@@ -11,7 +11,7 @@ from cad_egd.core.model import PartProps
 from cad_egd.core.partspec import load_spec
 from cad_egd.drawing import techdraw_part as tp
 from cad_egd.partgen import freecad_build as fb
-from conftest import PLATE, SPACER
+from conftest import CLIP, KNOB, PLATE, SPACER, TEARDROP
 
 pytestmark = pytest.mark.freecad
 
@@ -102,3 +102,23 @@ def test_draft_end_to_end(tmp_path, capsys):
     assert report["check"]["passed"] and report["tool"]["engine_version"].startswith("1.")
     assert main(["part", "draft", str(SPACER), "--out", str(tmp_path / "ai2")]) == 0
     assert "draft_ready" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("path, volume", [(TEARDROP, (1550, 1700)), (CLIP, (2560, 2660)), (KNOB, (5500, 7500))])
+def test_outline_revolve_and_ordered_features_build_and_check(tmp_path, path, volume):
+    spec = load_spec(path)
+    r = fb.build(spec, tmp_path)
+    m = r["measure"]
+    assert m["solids"] == 1 and m["valid"]
+    assert volume[0] < m["volume"] < volume[1]
+    res = fb.check(spec, r["files"]["step"])
+    assert res.passed, [i for i in res.items if not i.ok]
+    files = tp.drawing(spec, r["files"]["step"], tmp_path, "part", date="2026-12-23")
+    assert files["drawing_pdf"].endswith(".pdf") and (tmp_path / "part-drawing.svg").stat().st_size > 1000
+
+
+def test_a_mirror_keeps_one_sided_cuts_on_both_sides(tmp_path):
+    spec = load_spec(CLIP)
+    m = fb.measure(fb.build(spec, tmp_path)["files"]["step"])
+    ends = sorted((round(c["x"], 3), round(c["y"], 3)) for c in m["cylinders"] if c.get("vertical"))
+    assert ends == [(-12, -5.5), (-12, 5.5), (12, -5.5), (12, 5.5)]     # the slot's round ends, both sides
