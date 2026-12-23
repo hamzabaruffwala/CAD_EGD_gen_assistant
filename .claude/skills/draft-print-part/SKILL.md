@@ -45,8 +45,11 @@ a part**:
    operator; note them. Record every query and result for `review.library_search`. If an existing model fits,
    stop and hand off:
    `cad-egd part handoff --out JOB/ai --reason "existing model fits" --library "SITE|QUERY|RESULT|URL" --question "..."`.
-   Also hand off if the brief is too vague to start, or the shape is outside the spec's features (text, reliefs,
-   organic shapes): give the reason, and ask the questions that would unblock it.
+   Also hand off if the brief is too vague to start, or the shape is outside the spec's features (text, artwork
+   reliefs, organic or lofted shapes, reshaping an existing STL): give the reason, and ask the questions that would
+   unblock it. Outlines, turned profiles, slots, cut-outs, pads, fillets, chamfers and mirrors are in the spec
+   (playbook section 11): teardrops, clips and buckles, wedges, knobs, lips and mirrored corners are drafts, not
+   handoffs.
 3. **Write the spec** `JOB/ai/<part-number>.yaml` (schema `cad-egd/partspec@1`):
    - Every number goes in `dims`, with `prov` and `source`:
      - `read` cites the brief line, the photo, or the datasheet page found in step 2;
@@ -54,6 +57,9 @@ a part**:
      - `assumed` says why you guessed.
    - Model the part in its print orientation (z = 0 on the bed); fill in `print`: orientation, supports,
      walls, infill, and `creality: {slot, process}` when the material is in a slot (`cad-egd print slots`).
+   - Draw the view that shows the shape: a plan outline is a `profile` base; a side-view shape (wedge, hook, lip) is
+     a `profile` drawn as its side view, printed on its side, with `thickness` as its width; a round part with a
+     profile is a `revolve`. Put `fillet` / `chamfer` / `mirror` after the features they act on.
    - `review`: `confidence` (`low` if key interfaces are guessed), `library_search`, and `open_questions`.
      The open questions are the fewest measurements that would replace the assumptions, most critical
      first, plus a fit coupon if an interface is assumed.

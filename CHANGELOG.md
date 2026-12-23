@@ -25,8 +25,10 @@ All notable changes to this project are recorded here. The format follows
   `revolve` base ([r, z] profile about Z); features `slot`, `cutout`, `pad`, `fillet`, `chamfer` and `mirror`. Fillets,
   chamfers and mirrors act on the part built so far, in order; a mirror keeps every earlier cut on both sides. New
   examples: teardrop pin, strap clip, turned knob. `core/outline.py` holds the shared sketch geometry.
-- The AI-modelling playbook lists which tool makes which shape, so drafts and edits try outlines, slots, revolves,
-  fillets and mirrors before handing a part off.
+- The AI-modelling playbook lists which tool makes which shape, and the `edit-job-file`, `job-assistant` and
+  `draft-print-part` skills carry the full op reference, so drafts and edits try outlines, slots, revolves, fillets
+  and mirrors before handing a part off, and say plainly what still can't be done (reshaping an STL, editing a part
+  that already holds a body mirror).
 
 - **Solid Edge in the background:** `cad-egd se export PART --stl OUT [--step OUT]` and `cad-egd se inspect PART`
   (`adapters/solidedge/session.py`). Each run starts its own hidden Solid Edge (`DispatchEx`, alerts off) and quits
