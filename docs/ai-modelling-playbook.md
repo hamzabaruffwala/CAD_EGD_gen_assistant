@@ -98,7 +98,8 @@ To describe one in the spec, write the same features with `depth: thru` on a bas
 
 - **The cosmetic face goes on the bed** when it is flat: front face down on textured PEI gives the
   best finish (J-0006).
-- **Countersinks, counterbores and blind pilots open upward,** so they need no supports. Model the part in
+- **Countersinks, counterbores and blind pilots open upward,** so they need no supports (both `hole` options
+  exist in the spec and in `se edit`). Model the part in
   print orientation (the spec's z = 0 is the bed) and write the orientation in `print.orientation`.
 - Prefer designs that need **no supports**. Split a part or add a chamfer before adding supports.
 - Thin wedges and brackets print **lying on their largest flat face** (plaque stand).
@@ -143,14 +144,41 @@ about **0.5–0.85 ×** that; thin, wall-dominated parts sit at the top of the r
 solid (about 48 g at 100 %), and the job estimated about 40 g with 6 walls and 40 % gyroid. Until sliced
 numbers arrive (phase D1), quote from that range and say it is an estimate.
 
-## 11. What the spec cannot describe yet
+## 11. Shapes: what each tool can make
 
-The spec covers plates and cylinders with holes, pockets and bosses. For these, leave the part to a person
-and give the reason (`cad-egd part handoff`):
+Most requests that look "too complex" are an outline, a revolve, a slot, a fillet or a mirror. Try these before
+handing a part off.
+
+| Request | New part (part spec, FreeCAD) | Change to a Solid Edge part (`se edit`) |
+|---|---|---|
+| Plate or disc with holes, pockets, bosses | `plate` / `cylinder` base; `hole`, `pocket`, `boss` | `hole`, `cut_rect`, `pad_circle`, `pad_rect` |
+| Countersunk or counterbored screws | `hole` with `countersink` / `counterbore` | `hole` with `countersink` / `counterbore` (a revolved cone / a blind cut at the face) |
+| Any outline: teardrop pin, tag, clip body, bracket, wedge seen from the side, J-hook or undercut lip seen from the side | `profile` base (outline of lines and arcs, extruded); a side-view shape is drawn in XY and printed on its side, with `thickness` as its width | `pad_profile` / `cut_profile` on the plane that shows the outline |
+| Slotted eyelets, strap slots, adjustment slots | `slot` feature | `cut_slot` / `pad_slot` |
+| Cut-outs and raised pads of any shape, ribs and gussets | `cutout` / `pad` features (an outline at each `at`) | `cut_profile` / `pad_profile` |
+| Knobs, rings, spacers with a profile, grooves, conical seats | `revolve` base ([r, z] profile about Z) | `revolve_pad` / `revolve_cut` |
+| Rounded or broken edges, elephant's-foot chamfer | `fillet` / `chamfer` with an edge selector | `fillet` / `chamfer` with an edge selector |
+| Rows, grids, rings of holes or vents | `pattern` (rect / circle / linear) | `pattern` (linear / grid / circle) on the op |
+| Symmetric features, "mirror over the vertical axis" | `mirror` feature (cuts made before it stay on both sides) | the shape op's `mirror` key; or the `mirror` op (last) to complete a half or corner on one side of the plane |
+| Left- and right-hand versions | `mirror` with `keep: false` in a second spec | `save_mirrored` writes the opposite-hand part |
+| Angled faces, tilted holes | a `profile` drawn in the view that shows the angle | `cut_profile` / `pad_profile` / `hole` on that view's plane |
+
+Rules of thumb:
+- **Draw the view that shows the shape.** An outline that is constant through the part's thickness is one
+  profile, however complicated it looks. A buckle's arms and eyelets are a plan-view outline plus slots; a wedge
+  is a side-view triangle.
+- **Order matters for fillets, chamfers and mirrors**: they act on the part built so far, in the order listed.
+  Holes, pockets, slots, cutouts, bosses and pads are gathered and applied together around them.
+- **Sprung or bent shapes** (a clip arm that flexes) are modelled at rest, in their printed form. Say in the
+  open questions that the flex has not been simulated, and give the arm's thickness as `assumed` until a test
+  print confirms it.
+
+Still out of reach, so hand these to a person (`cad-egd part handoff`) with the reason:
 - text and logos (keyrings);
-- artwork reliefs (HueForge);
-- organic or lofted shapes;
-- angled wedges.
+- artwork reliefs (HueForge plaques);
+- organic, lofted or sculpted shapes;
+- reshaping an existing STL mesh. `solv3d orca` can scale, rotate, orient and arrange an STL, but it can't
+  change its shape. Ask for the source CAD file, or model the part again from a spec.
 
-The operator has hand-written scripts for these (`make_keyrings.py`, `make_plaque.py`, `make_stand.py` in the
-job folders). Never force a shape into the wrong features just to get a `draft_ready`.
+The operator has hand-written scripts for some of these (`make_keyrings.py`, `make_plaque.py` in the job
+folders). Never force a shape into the wrong features just to get a `draft_ready`.

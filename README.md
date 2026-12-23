@@ -27,7 +27,7 @@ when an A3 sheet is shrunk onto an A4 page — are being turned into reusable, t
 | Drawings | – | Assembly, exploded, section and part sheets; auto scale; BOM tables; balloons; PDF/SVG export; dated review sets; *hand-edit mode* that keeps your own edits (M2) |
 | Review | – | Rendered checks for clipped BOM text, overlaps, missing dimensions; drawing-vs-document comparison (M3) |
 | AI integration | – | MCP server, Claude skill, and an optional cloud-to-PC job bridge (M4) |
-| Part creation | **Print parts (FreeCAD):** part spec with every dimension tagged read / derived / assumed → STEP + STL + FCStd, single-part drawing (SVG + PDF) with assumed values flagged, re-measure check | COTS parts from datasheets (M5); Solid Edge `.par`/`.dft` for engineering-grade parts |
+| Part creation | **Print parts (FreeCAD):** part spec with every dimension tagged read / derived / assumed (plates, cylinders, any outline, turned profiles; holes with countersinks and counterbores, slots, cut-outs, pads, fillets, chamfers, patterns, mirrors) → STEP + STL + FCStd, single-part drawing (SVG + PDF) with assumed values flagged, re-measure check. **Solid Edge part edits:** holes with countersinks/counterbores, rectangle/slot/outline cuts and pads, revolves, fillets, chamfers, patterns, mirrors and opposite-hand copies on a copy of a `.par` | COTS parts from datasheets (M5); Solid Edge `.par`/`.dft` for engineering-grade parts |
 | SolidWorks | – | Adapter behind the same interface (M6) |
 
 See [docs/roadmap.md](docs/roadmap.md) for the milestones and [docs/architecture.md](docs/architecture.md) for
@@ -79,6 +79,12 @@ $ cad-egd se drawing stand.par --dft stand.dft --pdf stand.pdf     # views + sca
 $ cad-egd se edit stand.par --ops ops.json --out new/stand.par --stl new/stand.stl   # cad-egd/se-edit@1 ops, on a copy
 ```
 
+`se edit` ops: `set_dimension`, `hole` (optional `countersink` / `counterbore`), `cut_rect` / `cut_slot` /
+`cut_profile` and the matching `pad_*` (any outline of lines and arcs, on a plane offset as needed), `revolve_cut` /
+`revolve_pad`, `fillet` / `chamfer` (edges picked by where they are), `pattern` and `mirror` copies on any shape,
+a whole-body `mirror`, `save_mirrored` (the opposite-hand part) and `delete`. Each op is checked against the change
+in volume and reported; the full reference is in [the edit-job-file skill](.claude/skills/edit-job-file/SKILL.md).
+
 Set `cad: solidedge` and point `models:` at the folder holding your `.par`/`.asm` files. `cad-egd props` then
 writes each part's title and material text through Solid Edge's file-properties component (Solid Edge itself
 does not need to be running), and your drawing templates' parts lists pick them up. Always run without
@@ -86,8 +92,9 @@ does not need to be running), and your drawing templates' parts lists pick them 
 
 ## Print parts with FreeCAD
 
-Describe a part in a [part spec](docs/part-spec.md): a plate or cylinder with holes, pockets and bosses. Every
-number names its source. FreeCAD 1.x then does the modelling with no window, under its own Python (set
+Describe a part in a [part spec](docs/part-spec.md): a plate, a cylinder, any outline of lines and arcs, or a
+turned profile, with holes (countersunk, counterbored), pockets, slots, cut-outs, bosses, pads, fillets, chamfers,
+patterns and mirrors. Every number names its source. FreeCAD 1.x then does the modelling with no window, under its own Python (set
 `CAD_EGD_FREECAD_PYTHON` if it is not found automatically):
 
 ```console

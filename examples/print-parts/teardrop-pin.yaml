@@ -1,0 +1,23 @@
+# A map-pin style tag: a teardrop outline (a profile base) with a pin hole and a soft top edge.
+schema: cad-egd/partspec@1
+name: Teardrop pin
+material: PLA
+process: FDM
+units: mm
+dims:
+  r:      {value: 10, prov: assumed, source: "round end radius, to confirm with the customer"}
+  tip:    {value: 28, prov: assumed, source: "tip distance from the round end's centre"}
+  t:      {value: 4, prov: assumed, source: "thickness: stiff enough at 0.2 mm layers"}
+  hole_d: {value: 4, prov: read, source: "pin diameter from the brief"}
+  edge_r: {value: 1, prov: derived, source: "soft top edge, prints without support"}
+  tx:     {expr: "r * 0.6", prov: derived, source: "where the straight sides meet the round end"}
+  ty:     {expr: "r * 0.8", prov: derived}
+base:
+  type: profile
+  thickness: t
+  outline: [[0, tip], ["-tx", "ty"], {via: [0, "-r"], to: ["tx", "ty"]}]
+features:
+  - {id: pin-hole, type: hole, diameter: hole_d, depth: thru, at: [0, 0]}
+  - {id: soft-top, type: fillet, radius: edge_r, edges: {where: top, kind: line}}
+print:
+  orientation: flat on the bed

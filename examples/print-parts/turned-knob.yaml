@@ -1,0 +1,18 @@
+# A turned knob: a revolve base from an [r, z] profile with an arc, a shaft hole and a chamfered bottom edge.
+schema: cad-egd/partspec@1
+name: Turned knob
+material: PLA
+process: FDM
+units: mm
+dims:
+  r:  {value: 15, prov: assumed, source: "knob radius"}
+  h:  {value: 12, prov: assumed, source: "knob height"}
+  r2: {value: 8, prov: assumed, source: "top radius"}
+  sh: {value: 6, prov: read, source: "shaft diameter from the brief"}
+  ch: {value: 1, prov: derived, source: "edge break"}
+base:
+  type: revolve
+  profile: [[0, 0], [r, 0], [r, "h * 0.5"], {via: ["r * 0.8", "h * 0.9"], to: [r2, h]}, [0, h]]
+features:
+  - {id: shaft, type: hole, diameter: sh, depth: thru}
+  - {id: edge-break, type: chamfer, size: ch, edges: {where: bottom, kind: curve, within: [[-20, -20, -1], [20, 20, 1]]}}

@@ -1,0 +1,28 @@
+# A strap clip: a plate with a slot and a gusset on one side, mirrored to make it symmetric, bottom edge broken.
+schema: cad-egd/partspec@1
+name: Strap clip
+material: PETG
+process: FDM
+units: mm
+dims:
+  w:      {value: 40, prov: assumed, source: "overall width"}
+  d:      {value: 20, prov: assumed, source: "overall depth"}
+  t:      {value: 3, prov: assumed, source: "plate thickness"}
+  hw:     {expr: "w / 2", prov: derived}
+  hd:     {expr: "d / 2", prov: derived}
+  slot_l: {value: 14, prov: read, source: "strap width 12 mm + 2 mm clearance"}
+  slot_w: {value: 3, prov: read, source: "strap thickness 2 mm + 1 mm clearance"}
+  sx:     {value: 12, prov: assumed, source: "slot offset from the centre"}
+  gx:     {value: 2, prov: assumed, source: "gusset offset from the centre"}
+  arm_h:  {value: 6, prov: assumed, source: "gusset height"}
+  g:      {value: 4, prov: assumed, source: "gusset length at its base"}
+  ch:     {value: 0.6, prov: derived, source: "edge break against elephant's foot"}
+base:
+  type: profile
+  thickness: t
+  outline: [["-hw", "-hd"], ["hw", "-hd"], ["hw", "hd"], ["-hw", "hd"]]
+features:
+  - {id: strap-slot, type: slot, length: slot_l, width: slot_w, depth: thru, angle: 90, at: [sx, 0]}
+  - {id: gusset, type: pad, height: arm_h, outline: [[0, "-hd"], [g, "-hd"], [0, "hd"]], at: [gx, 0]}
+  - {id: other-side, type: mirror, plane: yz}
+  - {id: edge-break, type: chamfer, size: ch, edges: {where: bottom}}

@@ -421,7 +421,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--scale", help="a fixed scale such as 2:1 or 1:2 (default: the largest standard scale that fits)")
     s.add_argument("--result", help="also write the JSON result to this file")
     s.set_defaults(fn=cmd_se_drawing)
-    s = se.add_parser("edit", help="apply cad-egd/se-edit@1 ops (set_dimension, hole, cut_rect, pad_circle, pad_rect, "
+    s = se.add_parser("edit", help="apply cad-egd/se-edit@1 ops (holes with countersink/counterbore, rect/slot/outline cuts "
+                                   "and pads, revolves, fillets, chamfers, patterns, mirror, opposite-hand copy, set_dimension, "
                                    "delete) to a copy of a part; exit 3 when an op failed")
     s.add_argument("part")
     s.add_argument("--ops", required=True, help="the ops JSON file")
@@ -430,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--replace", action="store_true", help="allow --out to be the part itself (the caller keeps the backup)")
     s.add_argument("--result", help="also write the JSON result to this file")
     s.set_defaults(fn=cmd_se_edit)
-    s = se.add_parser("inspect", help="features, named dimensions/variables and overall size of a part (JSON)")
+    s = se.add_parser("inspect", help="features, named dimensions/variables, overall size and bounds of a part (JSON)")
     s.add_argument("part")
     s.set_defaults(fn=cmd_se_inspect)
 

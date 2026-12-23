@@ -276,3 +276,131 @@ def test_scale_text_is_read_both_ways():
     assert session.parse_scale("") is None
     with pytest.raises(CadError, match="scale must look like"):
         session.parse_scale("big")
+
+
+# ---- opening: Documents.Open can hand back a stub
+
+class Real:
+    """A loaded part: its model is there."""
+
+    def __init__(self, path):
+        self.FullName = str(path)
+        self.Models = Coll([object()])
+
+
+class Stub:
+    """What Documents.Open sometimes returns: an object without the document's members."""
+    FullName = ""
+    closed = False
+
+    def Close(self, save):
+        self.closed = True
+
+
+def test_open_takes_the_real_document_from_the_list_when_open_returns_a_stub(tmp_path, monkeypatch):
+    monkeypatch.setattr(session.time, "sleep", lambda s: None)
+    part = tmp_path / "stand.par"
+    part.write_bytes(b"x")
+    real = Real(part)
+
+    class Docs:
+        listed: list = []
+
+        def Open(self, p):
+            Docs.listed = [real]                    # listed a moment after Open returns
+            return Stub()
+
+        @property
+        def Count(self):
+            return len(Docs.listed)
+
+        def Item(self, i):
+            return Docs.listed[i - 1]
+    app = type("A", (), {"Documents": Docs()})()
+    assert session.open_doc(app, part) is real
+
+
+def test_open_retries_a_stub_and_gives_up_with_a_clear_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(session.time, "sleep", lambda s: None)
+    part = tmp_path / "stand.par"
+    part.write_bytes(b"x")
+    stubs = []
+
+    class Docs:
+        def Open(self, p):
+            stubs.append(Stub())
+            return stubs[-1]
+    app = type("A", (), {"Documents": Docs()})()
+    with pytest.raises(CadError, match="came back empty"):
+        session.open_doc(app, part)
+    assert len(stubs) == 4 and all(s.closed for s in stubs)    # each stub closed before trying again
+    calls = []
+
+    class Flaky:
+        def Open(self, p):
+            calls.append(p)
+            if len(calls) == 1:
+                raise RuntimeError("first Open after a start")
+            return Real(p)
+    app = type("A", (), {"Documents": Flaky()})()
+    assert isinstance(session.open_doc(app, part), Real) and len(calls) == 2
+
+
+# ---- shape ops: outlines, patterns and mirror copies (no Solid Edge needed)
+
+def test_patterns_and_mirror_copies_of_a_shape():
+    copies = session._copies({"op": "hole", "plane": "top", "x": 10, "y": 5, "diameter": 4,
+                              "pattern": {"type": "linear", "count": 2, "dx": 5}, "mirror": "x"})
+    assert [c for _, c in copies] == [(10, 5), (15, 5), (-10, 5), (-15, 5)]
+    on_line = session._copies({"op": "cut_slot", "plane": "top", "x": 0, "y": 5, "length": 10, "width": 3, "mirror": "x"})
+    assert len(on_line) == 1                                     # a slot on the mirror line is its own image
+    turned = session._copies({"op": "cut_rect", "plane": "top", "x": 10, "y": 0, "width": 4, "height": 2,
+                              "pattern": {"type": "circle", "count": 4}})
+    assert [(round(x, 6), round(y, 6)) for _, (x, y) in turned] == [(10, 0), (0, 10), (-10, 0), (0, -10)]
+    path = session._copies({"op": "cut_profile", "plane": "front", "path": [[0, 0], [4, 0], {"via": [2, 3], "to": [0, 0]}]})
+    assert path[0][1] == pytest.approx((2, 1.5))
+    with pytest.raises(CadError, match="at least its width"):
+        session._copies({"op": "pad_slot", "plane": "top", "x": 0, "y": 0, "length": 2, "width": 3})
+    with pytest.raises(CadError, match="mirror is x"):
+        session._copies({"op": "hole", "plane": "top", "x": 0, "y": 0, "diameter": 3, "mirror": "z"})
+    with pytest.raises(CadError, match="needs diameter"):
+        session._copies({"op": "hole", "plane": "top", "x": 0, "y": 0})
+
+
+class MirroredDoc:
+    """A part that already holds a body mirror."""
+
+    def __init__(self):
+        mp = Coll([type("MP", (), {"Name": "MirrorBody_1"})()])
+        self.Models = Coll([type("M", (), {"MirrorParts": mp})()])
+
+
+def test_nothing_is_added_after_a_body_mirror():
+    for op in ({"op": "hole", "plane": "top", "x": 0, "y": 0, "diameter": 3},
+               {"op": "fillet", "edges": "top", "radius": 1}, {"op": "mirror", "plane": "right"}):
+        with pytest.raises(CadError, match=r"body mirror \(MirrorBody_1\).*put mirror last"):
+            session._apply(MirroredDoc(), op, {})
+    plain = type("D", (), {"Models": Coll([type("M", (), {})()])})()
+    with pytest.raises(CadError, match="MirrorBody_3"):
+        session._apply(plain, {"op": "pad_circle", "plane": "top", "x": 0, "y": 0, "diameter": 3, "depth": 2},
+                       {"mirrored": "MirrorBody_3"})
+
+
+def test_op_checks_before_solid_edge_is_asked(tmp_path):
+    doc = type("D", (), {"Models": Coll([type("M", (), {})()])})()
+    with pytest.raises(CadError, match="plain file name ending in .par"):
+        session._apply(doc, {"op": "save_mirrored", "plane": "right", "file": "../x.par"},
+                       {"tmp": tmp_path, "out_dir": tmp_path, "pending": []})
+    (tmp_path / "left.par").write_bytes(b"x")
+    with pytest.raises(CadError, match="already exists"):
+        session._apply(doc, {"op": "save_mirrored", "plane": "right", "file": "left.par"},
+                       {"tmp": tmp_path, "out_dir": tmp_path, "pending": []})
+    with pytest.raises(CadError, match="only works inside an edit run"):
+        session._apply(doc, {"op": "save_mirrored", "plane": "right", "file": "y.par"})
+    with pytest.raises(CadError, match="plane must be one of"):
+        session._apply(doc, {"op": "mirror", "plane": "diagonal"})
+    with pytest.raises(CadError, match="keep_original is true"):
+        session._apply(doc, {"op": "mirror", "plane": "right", "keep_original": "yes"})
+    with pytest.raises(CadError, match="countersink|revolve_cut") as e:
+        session._apply(doc, {"op": "drill"})
+    assert "revolve_cut" in str(e.value) and "save_mirrored" in str(e.value)

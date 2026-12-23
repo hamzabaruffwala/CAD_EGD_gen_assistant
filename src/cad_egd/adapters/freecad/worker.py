@@ -2,7 +2,8 @@
 
     <FreeCAD>/bin/python.exe -I worker.py <op> <request.json> <reply.json>
 
-Standard library + FreeCAD only (no cad_egd imports), so it works whatever Python the package runs on.
+Standard library + FreeCAD only (no cad_egd imports), so it works whatever Python the package runs on. The one
+exception is ``core/outline.py``: plain standard-library geometry (edge selection), loaded by its file path.
 Every op writes ``{"ok": true, ...}`` or ``{"ok": false, "error": "..."}`` to the reply file.
 
 Ops
@@ -31,6 +32,16 @@ import Part  # noqa: E402
 V = FreeCAD.Vector
 EPS = 1e-6
 META_PREFIX = "cad_egd_"
+ORDERED = ("fillet", "chamfer", "mirror")
+
+
+def _outline_module():
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "core", "outline.py")
+    spec = importlib.util.spec_from_file_location("cad_egd_outline", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 # ------------------------------------------------------------------------------------------- geometry
@@ -70,8 +81,39 @@ def cone(d0, d1, z0, z1, x, y):
     return Part.makeCone(d0 / 2, d1 / 2, z1 - z0, V(x, y, z0), V(0, 0, 1))
 
 
+def base_h(b):
+    return b.get("thickness") if b["type"] in ("plate", "profile") else b.get("height")
+
+
+def seg_edges(segs, to3d):
+    """Edges of plan outline segments (["line", p0, p1] / ["arc", p0, pm, p1] / ["circle", c, r])."""
+    out = []
+    for s in segs:
+        if s[0] == "line":
+            out.append(Part.LineSegment(to3d(*s[1]), to3d(*s[2])).toShape())
+        elif s[0] == "arc":
+            out.append(Part.Arc(to3d(*s[1]), to3d(*s[2]), to3d(*s[3])).toShape())
+        else:
+            c = to3d(*s[1])
+            out.append(Part.makeCircle(s[2], c, V(0, 0, 1)))
+    return out
+
+
+def outline_face(segs, z):
+    return Part.Face(Part.Wire(seg_edges(segs, lambda x, y: V(x, y, z))))
+
+
+def outline_prism(segs, z0, z1):
+    return outline_face(segs, z0).extrude(V(0, 0, z1 - z0))
+
+
 def make_base(b):
-    h = b.get("thickness") if b["type"] == "plate" else b.get("height")
+    if b["type"] == "profile":
+        return outline_prism(b["outline"], 0.0, b["thickness"])
+    if b["type"] == "revolve":
+        face = Part.Face(Part.Wire(seg_edges(b["outline"], lambda r, z: V(r, 0, z))))
+        return face.revolve(V(0, 0, 0), V(0, 0, 1), b.get("angle", 360.0))
+    h = base_h(b)
     cb, ct = b.get("bottom_chamfer", 0.0), b.get("top_chamfer", 0.0)
     if b["type"] == "plate":
         w, ln, r = b["width"], b["depth"], b.get("corner_radius", 0.0)
@@ -122,35 +164,106 @@ def hole_tool(f, h, x, y, extra=0.0):
     return parts
 
 
-def build_shape(plan):
-    b = plan["base"]
-    h = b.get("thickness") if b["type"] == "plate" else b.get("height")
-    shape = make_base(b)
-    adds, cuts = [], []
-    extra = max([f["height"] for f in plan["features"] if f["type"] == "boss"] or [0.0])
-    for f in plan["features"]:
-        for x, y in f["positions"]:
-            if f["type"] == "boss":
-                z0, z1 = (h, h + f["height"]) if f["face"] == "top" else (-f["height"], 0.0)
-                adds.append(cyl(f["diameter"], z0, z1, x, y))
-                continue
-            if f["type"] == "hole":
-                tools = hole_tool(f, h, x, y, extra)
-            else:  # pocket
-                z0 = -1.0 - extra if f.get("thru") else h - f["depth"]
-                z1 = h + 1.0 + (extra if f.get("thru") else 0.0)
-                tools = [prism_rrect(f["width"], f["length"], f.get("corner_radius", 0.0), z0, z1, x, y)]
-            if f["face"] == "bottom":
-                tools = [t.mirror(V(0, 0, h / 2), V(0, 0, 1)) for t in tools]
-            cuts += tools
-    if adds:
-        shape = shape.fuse(adds)
-    if cuts:
-        shape = shape.cut(cuts)
+def _single(shape):
     shape = shape.removeSplitter()
     if len(shape.Solids) == 1:
         shape = shape.Solids[0]
     return shape
+
+
+def _pick_edges(shape, sel):
+    geo = _outline_module()
+    boxes, kinds = [], []
+    for e in shape.Edges:
+        bb = tight_box(e)
+        boxes.append(((bb.XMin, bb.YMin, bb.ZMin), (bb.XMax, bb.YMax, bb.ZMax)))
+        kinds.append("line" if type(e.Curve).__name__ in ("Line", "LineSegment") else "curve")
+    bb = tight_box(shape)
+    idx = geo.select_edges(boxes, sel, ((bb.XMin, bb.YMin, bb.ZMin), (bb.XMax, bb.YMax, bb.ZMax)), kinds)
+    if not idx:
+        raise ValueError("no edges match " + json.dumps(sel))
+    return [shape.Edges[i] for i in idx]
+
+
+def apply_ordered(shape, f, cut_tools):
+    """Fillet, chamfer or mirror the part built so far. A mirror that keeps the original is the union of the part
+    and its mirror image with every cut made so far applied again on both sides, so a hole on one side isn't filled
+    by the other half's material (``cut_tools`` is updated to match)."""
+    if f["type"] == "mirror":
+        normal = V(1, 0, 0) if f["plane"] == "yz" else V(0, 1, 0)
+        o = f.get("offset", 0.0)
+        base = V(o, 0, 0) if f["plane"] == "yz" else V(0, o, 0)
+        m = shape.mirror(base, normal)
+        flipped = [t.mirror(base, normal) for t in cut_tools]
+        if not f.get("keep", True):
+            cut_tools[:] = flipped
+            return m
+        cut_tools += flipped
+        u = shape.fuse(m)
+        if cut_tools:
+            u = u.cut(cut_tools)
+        return _single(u)
+    edges = _pick_edges(shape, f["edges"])
+    try:
+        out = shape.makeFillet(f["radius"], edges) if f["type"] == "fillet" else shape.makeChamfer(f["size"], edges)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"{f['id']}: FreeCAD couldn't {f['type']} those {len(edges)} edges ({exc}): "
+                         "the size may be too big for the faces beside them") from exc
+    if out.isNull() or not out.isValid():
+        raise ValueError(f"{f['id']}: the {f['type']} gave an invalid solid")
+    return out
+
+
+def build_shape(plan):
+    """Base, then the features. Holes, pockets, slots, cutouts, bosses and pads are gathered and applied together
+    (bosses and pads first, then every cut, so a hole goes through a boss whatever the order); a fillet, chamfer or
+    mirror acts on the part built up to that point, in the order the spec lists them."""
+    b = plan["base"]
+    h = base_h(b)
+    shape = make_base(b)
+    adds, cuts, done = [], [], []
+    extra = max([f["height"] for f in plan["features"] if f["type"] in ("boss", "pad")] or [0.0])
+
+    def flush(shape):
+        if adds:
+            shape = shape.fuse(adds)
+        if cuts:
+            shape = shape.cut(cuts)
+        done.extend(cuts)
+        adds.clear()
+        cuts.clear()
+        return _single(shape)
+
+    for f in plan["features"]:
+        if f["type"] in ORDERED:
+            shape = apply_ordered(flush(shape), f, done)
+            continue
+        if f["type"] == "pad":
+            for o in f["outlines"]:
+                z0, z1 = (h, h + f["height"]) if f["face"] == "top" else (-f["height"], 0.0)
+                adds.append(outline_prism(o, z0, z1))
+            continue
+        z0 = -1.0 - extra if f.get("thru") else h - f.get("depth", 0.0)
+        z1 = h + 1.0 + (extra if f.get("thru") else 0.0)
+        if f["type"] in ("slot", "cutout"):
+            tools = [outline_prism(o, z0, z1) for o in f["outlines"]]
+            if f["face"] == "bottom":
+                tools = [t.mirror(V(0, 0, h / 2), V(0, 0, 1)) for t in tools]
+            cuts += tools
+            continue
+        for x, y in f["positions"]:
+            if f["type"] == "boss":
+                bz0, bz1 = (h, h + f["height"]) if f["face"] == "top" else (-f["height"], 0.0)
+                adds.append(cyl(f["diameter"], bz0, bz1, x, y))
+                continue
+            if f["type"] == "hole":
+                tools = hole_tool(f, h, x, y, extra)
+            else:  # pocket
+                tools = [prism_rrect(f["width"], f["length"], f.get("corner_radius", 0.0), z0, z1, x, y)]
+            if f["face"] == "bottom":
+                tools = [t.mirror(V(0, 0, h / 2), V(0, 0, 1)) for t in tools]
+            cuts += tools
+    return flush(shape)
 
 
 # ------------------------------------------------------------------------------------------- loading
@@ -180,8 +293,17 @@ def _top_part_objects(doc):
     return out
 
 
+def tight_box(s):
+    """The shape's bounding box. ``BoundBox`` can be loose around curved (revolved, filleted) faces, so the optimal
+    box is used where this FreeCAD has it."""
+    try:
+        return s.optimalBoundingBox(False, False)
+    except Exception:  # noqa: BLE001 - older FreeCAD
+        return s.BoundBox
+
+
 def bbox_of(s):
-    bb = s.BoundBox
+    bb = tight_box(s)
     return [[bb.XMin, bb.YMin, bb.ZMin], [bb.XMax, bb.YMax, bb.ZMax]]
 
 
